@@ -31,9 +31,6 @@ android.allow_backup = True
 android.accept_sdk_license = True
 p4a.branch = master
 
-# Hardware features (marked optional where applicable so all phones can install)
-android.features = android.hardware.camera,android.hardware.microphone
-
 [buildozer]
 log_level = 2
 warn_on_root = 1
