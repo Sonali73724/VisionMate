@@ -37,16 +37,21 @@ jobs:
           SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses || true
           "$SDKMANAGER" "platform-tools" "platforms;android-33" "build-tools;34.0.0" "ndk;25.2.9519653"
-          python - <<EOF
+          export SDK_ROOT
+          python - <<'EOF'
+          import os
           from pathlib import Path
+
+          sdk_root = os.environ["SDK_ROOT"]
           spec = Path("buildozer.spec").read_text(encoding="utf-8")
           extra = (
-              f"\nandroid.sdk_path = {SDK_ROOT}"
-              f"\nandroid.ndk_path = {SDK_ROOT}/ndk/25.2.9519653"
+              f"\nandroid.sdk_path = {sdk_root}"
+              f"\nandroid.ndk_path = {sdk_root}/ndk/25.2.9519653"
               f"\nandroid.skip_update = True\n"
           )
           spec = spec.replace("\n[buildozer]", extra + "\n[buildozer]")
           Path("buildozer.spec").write_text(spec, encoding="utf-8")
+          print("Updated buildozer.spec with SDK:", sdk_root)
           EOF
 
       - name: Build Debug APK
