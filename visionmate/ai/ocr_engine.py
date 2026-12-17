@@ -1,0 +1,241 @@
+"""OCR document & label reading engine with OpenCV preprocessing."""
+
+from __future__ import annotations
+
+import logging
+import re
+import shutil
+import threading
+from typing import Optional
+
+import cv2
+import numpy as np
+
+from visionmate.ai.types import OCRResult
+from visionmate.core.platform_utils import is_android
+
+logger = logging.getLogger(__name__)
+
+
+class OCREngine:
+    """Extracts readable text from camera frames using EasyOCR or Tesseract."""
+
+    def __init__(self, languages: tuple[str, ...] = ("en",), preferred_engine: str = "auto") -> None:
+        self.languages = languages
+        self.preferred_engine = preferred_engine
+        self._easyocr_reader = None
+        self._easyocr_lock = threading.Lock()
+        self._preloading = False
+
+    def preload_async(self) -> None:
+        """Warm up EasyOCR in background when Tesseract binary is absent."""
+        if self._easyocr_reader is not None or self._preloading:
+            return
+        if shutil.which("tesseract") is not None and not is_android():
+            return
+        self._preloading = True
+
+        def _warm() -> None:
+            try:
+                self._get_or_init_easyocr()
+            finally:
+                self._preloading = False
+
+        threading.Thread(target=_warm, name="VisionMateOCRWarmup", daemon=True).start()
+
+    def _get_or_init_easyocr(self):
+        with self._easyocr_lock:
+            if self._easyocr_reader is None:
+                import easyocr  # type: ignore
+
+                self._easyocr_reader = easyocr.Reader(list(self.languages), gpu=False, verbose=False)
+            return self._easyocr_reader
+
+    @staticmethod
+    def preprocess_image(frame: np.ndarray) -> np.ndarray:
+        """Enhance contrast, denoise, and sharpen text for medicine labels & pages."""
+        if frame is None or frame.size == 0:
+            return frame
+
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame.copy()
+
+        h, w = gray.shape[:2]
+        if max(h, w) < 900:
+            scale = 900.0 / max(1, max(h, w))
+            gray = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+
+        clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
+        enhanced = clahe.apply(gray)
+        denoised = cv2.bilateralFilter(enhanced, 7, 50, 50)
+        binary = cv2.adaptiveThreshold(
+            denoised,
+            255,
+            cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+            cv2.THRESH_BINARY,
+            21,
+            9,
+        )
+        return binary
+
+    def read_text(self, frame: np.ndarray, preprocess: bool = True) -> OCRResult:
+        """Run OCR on the provided BGR/grayscale image and return structured text."""
+        if frame is None or frame.size == 0:
+            return OCRResult(
+                text="",
+                confidence=0.0,
+                engine_used="none",
+                line_count=0,
+                warnings=["No camera image captured."],
+            )
+
+        if self.preferred_engine in ("tesseract", "easyocr", "mlkit"):
+            engines = [self.preferred_engine]
+        elif is_android():
+            engines = ["mlkit", "tesseract", "easyocr"]
+        elif shutil.which("tesseract") is not None:
+            engines = ["tesseract", "easyocr"]
+        else:
+            # Skip redundant pytesseract failure when tesseract binary isn't installed on desktop
+            engines = ["easyocr"]
+
+        warnings: list[str] = []
+        for engine in engines:
+            if engine == "mlkit":
+                res = self._run_android_mlkit(frame)
+                if res is not None:
+                    return res
+                warnings.append("Android ML Kit OCR unavailable.")
+            elif engine == "tesseract":
+                processed = self.preprocess_image(frame) if preprocess else frame
+                res = self._run_tesseract(processed, frame)
+                if res is not None:
+                    return res
+                warnings.append("Tesseract OCR binary or pytesseract unavailable.")
+            elif engine == "easyocr":
+                res = self._run_easyocr(frame)
+                if res is not None:
+                    return res
+                warnings.append("EasyOCR unavailable.")
+
+        if is_android():
+            warnings.append("Ensure Tesseract tessdata or Android ML Kit OCR plugin is bundled.")
+
+        return OCRResult(
+            text="",
+            confidence=0.0,
+            engine_used="unavailable",
+            line_count=0,
+            warnings=warnings,
+        )
+
+    def _run_android_mlkit(self, frame: np.ndarray) -> Optional[OCRResult]:
+        """Run Google ML Kit Text Recognition natively on Android via pyjnius."""
+        if not is_android():
+            return None
+        try:
+            from jnius import autoclass  # type: ignore
+
+            ok, jpg = cv2.imencode(".jpg", frame)
+            if not ok:
+                return None
+
+            BitmapFactory = autoclass("android.graphics.BitmapFactory")
+            InputImage = autoclass("com.google.mlkit.vision.common.InputImage")
+            TextRecognition = autoclass("com.google.mlkit.vision.text.TextRecognition")
+            TextRecognizerOptions = autoclass("com.google.mlkit.vision.text.latin.TextRecognizerOptions")
+            Tasks = autoclass("com.google.android.gms.tasks.Tasks")
+
+            import time
+
+            raw_bytes = jpg.tobytes()
+            bitmap = BitmapFactory.decodeByteArray(raw_bytes, 0, len(raw_bytes))
+            image = InputImage.fromBitmap(bitmap, 0)
+            recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            task = recognizer.process(image)
+            deadline = time.monotonic() + 8.0
+            while not task.isComplete() and time.monotonic() < deadline:
+                time.sleep(0.03)
+            if not task.isComplete() or not task.isSuccessful():
+                return None
+            result = task.getResult()
+            cleaned = self._clean_text(str(result.getText() or ""))
+            return OCRResult(
+                text=cleaned,
+                confidence=0.85 if cleaned else 0.0,
+                engine_used="mlkit",
+                line_count=len([ln for ln in cleaned.splitlines() if ln.strip()]),
+            )
+        except Exception as exc:
+            logger.debug("Android ML Kit OCR failed: %s", exc)
+            return None
+
+    def _run_tesseract(self, processed: np.ndarray, raw_frame: np.ndarray) -> Optional[OCRResult]:
+        try:
+            import pytesseract  # type: ignore
+
+            data = pytesseract.image_to_data(
+                processed,
+                output_type=pytesseract.Output.DICT,
+                config="--psm 6",
+            )
+            words = [w.strip() for w in data.get("text", []) if w and w.strip()]
+            confs = [float(c) for c in data.get("conf", []) if str(c).lstrip("-").isdigit() and float(c) >= 0]
+
+            if not words:
+                text_raw = pytesseract.image_to_string(raw_frame, config="--psm 3")
+                cleaned = self._clean_text(text_raw)
+                return OCRResult(
+                    text=cleaned,
+                    confidence=0.70 if cleaned else 0.0,
+                    engine_used="tesseract",
+                    line_count=len([ln for ln in cleaned.splitlines() if ln.strip()]),
+                )
+
+            text = self._clean_text(" ".join(words))
+            avg_conf = (sum(confs) / len(confs) / 100.0) if confs else 0.75
+            return OCRResult(
+                text=text,
+                confidence=round(max(0.0, min(1.0, avg_conf)), 3),
+                engine_used="tesseract",
+                line_count=max(1, len(text.splitlines())) if text else 0,
+            )
+        except Exception as exc:
+            logger.debug("Tesseract OCR failed: %s", exc)
+            return None
+
+    def _run_easyocr(self, frame: np.ndarray) -> Optional[OCRResult]:
+        try:
+            reader = self._get_or_init_easyocr()
+            h, w = frame.shape[:2]
+            if max(h, w) > 960:
+                scale = 960.0 / max(h, w)
+                frame = cv2.resize(frame, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+
+            results = reader.readtext(frame)
+            if not results:
+                return OCRResult(text="", confidence=0.0, engine_used="easyocr", line_count=0)
+
+            lines: list[str] = []
+            confs: list[float] = []
+            for _bbox, txt, conf in results:
+                if txt and txt.strip():
+                    lines.append(txt.strip())
+                    confs.append(float(conf))
+
+            cleaned = self._clean_text("\n".join(lines))
+            avg_conf = (sum(confs) / len(confs)) if confs else 0.0
+            return OCRResult(
+                text=cleaned,
+                confidence=round(avg_conf, 3),
+                engine_used="easyocr",
+                line_count=len(lines),
+            )
+        except Exception as exc:
+            logger.debug("EasyOCR failed: %s", exc)
+            return None
+
+    @staticmethod
+    def _clean_text(text: str) -> str:
+        text = re.sub(r"[ \t]+", " ", text)
+        text = re.sub(r"\n{3,}", "\n\n", text)
+        return text.strip()

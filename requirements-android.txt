@@ -1,0 +1,17 @@
+# Lightweight Android APK Dependencies (python-for-android / Buildozer)
+python3
+kivy==2.3.0
+kivymd==2.0.0
+materialyoucolor
+asynckivy
+asyncgui
+exceptiongroup
+opencv
+numpy
+pillow
+plyer
+pyjnius
+android
+requests
+urllib3
+certifi

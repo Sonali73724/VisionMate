@@ -1,0 +1,16 @@
+# Desktop / Development & Model Export Dependencies
+kivy>=2.3.0
+kivymd>=2.0.0
+opencv-python>=4.9.0
+numpy>=1.26.0
+pillow>=10.0.0
+ultralytics>=8.2.0
+onnxruntime>=1.18.0
+pytesseract>=0.3.10
+easyocr>=1.7.1
+SpeechRecognition>=3.10.4
+pyaudio>=0.2.14
+pyttsx3>=2.90
+gTTS>=2.5.0
+plyer>=2.1.0
+pytest>=8.0.0

@@ -1,0 +1,38 @@
+[app]
+title = VisionMate
+package.name = visionmate
+package.domain = org.visionmate.assistive
+
+source.dir = .
+source.include_exts = py,png,jpg,jpeg,kv,atlas,wav,json,onnx,xml,txt
+source.exclude_dirs = tests,__pycache__,.git,.pytest_cache,venv,.venv,.github,bin
+
+version = 1.0.0
+
+# Mobile-optimized Python dependencies (OpenCV DNN runs exported yolov8n.onnx natively)
+requirements = python3,kivy==2.3.0,kivymd==2.0.0,materialyoucolor,asynckivy,asyncgui,exceptiongroup,opencv,numpy,pillow,plyer,pyjnius,android,requests,urllib3,certifi,charset-normalizer,idna
+
+orientation = portrait
+fullscreen = 0
+
+# Android runtime & manifest permissions
+android.permissions = CAMERA,RECORD_AUDIO,VIBRATE,ACCESS_FINE_LOCATION,ACCESS_COARSE_LOCATION,SEND_SMS,INTERNET,WAKE_LOCK
+
+# Native Android ML Kit Text Recognition for fast on-device OCR
+android.gradle_dependencies = com.google.mlkit:text-recognition:16.0.0
+
+# Android SDK / NDK targets
+android.api = 33
+android.minapi = 24
+android.ndk = 25b
+android.archs = arm64-v8a,armeabi-v7a
+android.allow_backup = True
+android.accept_sdk_license = True
+p4a.branch = develop
+
+# Hardware features (marked optional where applicable so all phones can install)
+android.features = android.hardware.camera,android.hardware.microphone
+
+[buildozer]
+log_level = 2
+warn_on_root = 1

@@ -1,0 +1,25 @@
+# Python & Tests
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.coverage
+htmlcov/
+venv/
+.venv/
+
+# Buildozer / Android build caches
+.buildozer/
+bin/
+*.apk
+*.aab
+
+# Large source checkpoints (mobile ONNX in assets/models/yolov8n.onnx IS tracked)
+*.pt
+
+# IDE & OS
+.vscode/
+.idea/
+*.log
+Thumbs.db
+.DS_Store
