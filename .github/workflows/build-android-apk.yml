@@ -10,12 +10,6 @@ jobs:
     runs-on: ubuntu-22.04
 
     steps:
-      - name: Force IPv4 networking (fix urllib Errno 101 on GitHub runners)
-        run: |
-          sudo sysctl -w net.ipv6.conf.all.disable_ipv6=1 || true
-          sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1 || true
-          echo "precedence ::ffff:0:0/96  100" | sudo tee -a /etc/gai.conf
-
       - name: Checkout VisionMate
         uses: actions/checkout@v4
 
@@ -23,6 +17,31 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+
+      - name: Configure IPv4-only DNS for Python urllib (fix Errno 99/101 without breaking loopback)
+        run: |
+          python - <<'EOF'
+          import site
+          from pathlib import Path
+
+          sp = Path(site.getsitepackages()[0])
+          sc = sp / "sitecustomize.py"
+          code = (
+              "import socket\n"
+              "_orig_getaddrinfo = socket.getaddrinfo\n"
+              "def _ipv4_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):\n"
+              "    try:\n"
+              "        res = _orig_getaddrinfo(host, port, socket.AF_INET, type, proto, flags)\n"
+              "        if res:\n"
+              "            return res\n"
+              "    except OSError:\n"
+              "        pass\n"
+              "    return _orig_getaddrinfo(host, port, family, type, proto, flags)\n"
+              "socket.getaddrinfo = _ipv4_getaddrinfo\n"
+          )
+          sc.write_text(code, encoding="utf-8")
+          print("Installed IPv4-preferring sitecustomize.py at:", sc)
+          EOF
 
       - name: Install Buildozer system dependencies
         run: |
@@ -37,15 +56,17 @@ jobs:
           python -m pip install --upgrade pip setuptools wheel
           pip install buildozer cython==0.29.36
 
-      - name: Cache Buildozer packages
-        uses: actions/cache@v4
+      - name: Restore Buildozer cache
+        id: cache-restore
+        uses: actions/cache/restore@v4
         with:
           path: |
             .buildozer/android/platform/build-arm64-v8a/packages
+            .buildozer/android/platform/build-arm64-v8a/build/other_builds
             .buildozer/android/platform/build-arm64-v8a/dists
-          key: buildozer-arm64-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-arm64-v2-${{ hashFiles('buildozer.spec') }}
           restore-keys: |
-            buildozer-arm64-
+            buildozer-arm64-v2-
 
       - name: Prepare stable Android SDK, Build-Tools 34.0.0 & NDK 25b
         run: |
@@ -76,6 +97,16 @@ jobs:
       - name: Build Debug APK
         run: |
           yes | buildozer android debug
+
+      - name: Save Buildozer cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .buildozer/android/platform/build-arm64-v8a/packages
+            .buildozer/android/platform/build-arm64-v8a/build/other_builds
+            .buildozer/android/platform/build-arm64-v8a/dists
+          key: buildozer-arm64-v2-${{ github.run_id }}
 
       - name: Upload VisionMate APK Artifact
         uses: actions/upload-artifact@v4
