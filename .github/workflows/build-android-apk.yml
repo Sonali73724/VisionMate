@@ -35,12 +35,30 @@ jobs:
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" --licenses || true
-          "$SDKMANAGER" "platform-tools" "platforms;android-33" "build-tools;34.0.0" "ndk;25.2.9519653"
+          yes | sudo "$SDKMANAGER" --licenses || true
+          sudo "$SDKMANAGER" "platform-tools" "platforms;android-33" "build-tools;34.0.0" "ndk;25.2.9519653"
+          # Buildozer expects legacy <sdk>/tools/bin/sdkmanager path
+          sudo ln -sfn "$SDK_ROOT/cmdline-tools/latest" "$SDK_ROOT/tools"
+          sudo chmod -R a+rX "$SDK_ROOT"
+
           export SDK_ROOT
           python - <<'EOF'
           import os
+          import re
           from pathlib import Path
+          import buildozer.targets.android as b_android
+
+          # Patch Buildozer so preview rc build-tools (like 38.0.0rc1) are skipped in favor of stable 34.0.0
+          android_py = Path(b_android.__file__)
+          src = android_py.read_text(encoding="utf-8")
+          patched = re.sub(
+              r"(build_tools_version\s*=\s*[^\n]+)",
+              r"\1\n        if 'rc' in str(build_tools_version): build_tools_version = '34.0.0'",
+              src,
+          )
+          if "rc" not in src and patched != src:
+              android_py.write_text(patched, encoding="utf-8")
+              print("Patched buildozer android.py against rc build-tools.")
 
           sdk_root = os.environ["SDK_ROOT"]
           spec = Path("buildozer.spec").read_text(encoding="utf-8")
@@ -51,7 +69,7 @@ jobs:
           )
           spec = spec.replace("\n[buildozer]", extra + "\n[buildozer]")
           Path("buildozer.spec").write_text(spec, encoding="utf-8")
-          print("Updated buildozer.spec with SDK:", sdk_root)
+          print("Configured buildozer.spec with SDK:", sdk_root)
           EOF
 
       - name: Build Debug APK
