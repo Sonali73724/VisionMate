@@ -75,6 +75,13 @@ jobs:
           yes | sudo "$SDKMANAGER" --licenses || true
           sudo "$SDKMANAGER" "platform-tools" "platforms;android-33" "build-tools;34.0.0" "ndk;25.2.9519653"
           sudo ln -sfn "$SDK_ROOT/cmdline-tools/latest" "$SDK_ROOT/tools"
+          # p4a develop libthorvg expects <llvm_prebuilt>/lib/clang/...; NDK 25b uses lib64/clang/...
+          LLVM_PREBUILT="$SDK_ROOT/ndk/25.2.9519653/toolchains/llvm/prebuilt/linux-x86_64"
+          if [ ! -d "$LLVM_PREBUILT/lib/clang" ] && [ -d "$LLVM_PREBUILT/lib64/clang" ]; then
+            sudo mkdir -p "$LLVM_PREBUILT/lib"
+            sudo ln -sfn "$LLVM_PREBUILT/lib64/clang" "$LLVM_PREBUILT/lib/clang"
+          fi
+          ls -la "$LLVM_PREBUILT/lib/clang"/*/lib/linux/aarch64/libomp.so
           sudo chmod -R a+rX "$SDK_ROOT"
 
           export SDK_ROOT
