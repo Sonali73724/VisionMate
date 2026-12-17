@@ -1,6 +1,6 @@
 # Lightweight Android APK Dependencies (python-for-android / Buildozer)
 python3
-kivy==2.3.0
+kivy==2.3.1
 kivymd==2.0.0
 materialshapes
 materialyoucolor

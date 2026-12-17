@@ -10,7 +10,7 @@ source.exclude_dirs = tests,__pycache__,.git,.pytest_cache,venv,.venv,.github,bi
 version = 1.0.0
 
 # Mobile-optimized Python dependencies (OpenCV DNN runs exported yolov8n.onnx natively)
-requirements = python3,kivy==2.3.0,kivymd==2.0.0,materialshapes,materialyoucolor,asynckivy,asyncgui,exceptiongroup,opencv,numpy,pillow,plyer,pyjnius,android,requests,urllib3,certifi,charset-normalizer,idna
+requirements = python3,kivy==2.3.1,kivymd==2.0.0,materialshapes,materialyoucolor,asynckivy,asyncgui,exceptiongroup,opencv,numpy,pillow,plyer,pyjnius,android,requests,urllib3,certifi,charset-normalizer,idna
 
 orientation = portrait
 fullscreen = 0
@@ -22,14 +22,14 @@ android.permissions = CAMERA,RECORD_AUDIO,VIBRATE,ACCESS_FINE_LOCATION,ACCESS_CO
 android.enable_androidx = True
 android.gradle_dependencies = com.google.mlkit:text-recognition:16.0.0
 
-# Android SDK / NDK targets
+# Android SDK / NDK targets (matches p4a RECOMMENDED_NDK_VERSION = 28c)
 android.api = 33
 android.minapi = 24
-android.ndk = 25b
+android.ndk = 28c
 android.archs = arm64-v8a
 android.allow_backup = True
 android.accept_sdk_license = True
-p4a.branch = develop
+p4a.branch = master
 
 # Hardware features (marked optional where applicable so all phones can install)
 android.features = android.hardware.camera,android.hardware.microphone

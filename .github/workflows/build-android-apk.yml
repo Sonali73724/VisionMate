@@ -18,7 +18,7 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Configure IPv4-only DNS for Python urllib (fix Errno 99/101 without breaking loopback)
+      - name: Configure IPv4-only DNS for Python urllib
         run: |
           python - <<'EOF'
           import site
@@ -54,7 +54,7 @@ jobs:
       - name: Install Buildozer & Cython
         run: |
           python -m pip install --upgrade pip setuptools wheel
-          pip install buildozer cython==0.29.36
+          pip install buildozer cython==3.0.11
 
       - name: Restore Buildozer cache
         id: cache-restore
@@ -64,41 +64,41 @@ jobs:
             .buildozer/android/platform/build-arm64-v8a/packages
             .buildozer/android/platform/build-arm64-v8a/build/other_builds
             .buildozer/android/platform/build-arm64-v8a/dists
-          key: buildozer-arm64-v2-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-arm64-ndk28-v3-${{ hashFiles('buildozer.spec') }}
           restore-keys: |
-            buildozer-arm64-v2-
+            buildozer-arm64-ndk28-v3-
 
-      - name: Prepare stable Android SDK, Build-Tools 34.0.0 & NDK 25b
+      - name: Prepare stable Android SDK, Build-Tools 34.0.0 & NDK 28c
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           yes | sudo "$SDKMANAGER" --licenses || true
-          sudo "$SDKMANAGER" "platform-tools" "platforms;android-33" "build-tools;34.0.0" "ndk;25.2.9519653"
-          sudo ln -sfn "$SDK_ROOT/cmdline-tools/latest" "$SDK_ROOT/tools"
-          # p4a develop libthorvg expects <llvm_prebuilt>/lib/clang/...; NDK 25b uses lib64/clang/...
-          LLVM_PREBUILT="$SDK_ROOT/ndk/25.2.9519653/toolchains/llvm/prebuilt/linux-x86_64"
-          if [ ! -d "$LLVM_PREBUILT/lib/clang" ] && [ -d "$LLVM_PREBUILT/lib64/clang" ]; then
-            sudo mkdir -p "$LLVM_PREBUILT/lib"
-            sudo ln -sfn "$LLVM_PREBUILT/lib64/clang" "$LLVM_PREBUILT/lib/clang"
+          NDK_PKG=$(sudo "$SDKMANAGER" --list | grep -oE 'ndk;28\.[0-9.]+' | sort -V | tail -n 1)
+          if [ -z "$NDK_PKG" ]; then
+            NDK_PKG="ndk;27.3.13750724"
           fi
-          ls -la "$LLVM_PREBUILT/lib/clang"/*/lib/linux/aarch64/libomp.so
+          echo "Installing SDK packages + $NDK_PKG"
+          sudo "$SDKMANAGER" "platform-tools" "platforms;android-33" "build-tools;34.0.0" "$NDK_PKG"
+          NDK_VER="${NDK_PKG#ndk;}"
+          sudo ln -sfn "$SDK_ROOT/cmdline-tools/latest" "$SDK_ROOT/tools"
           sudo chmod -R a+rX "$SDK_ROOT"
 
-          export SDK_ROOT
+          export SDK_ROOT NDK_VER
           python - <<'EOF'
           import os
           from pathlib import Path
 
           sdk_root = os.environ["SDK_ROOT"]
+          ndk_ver = os.environ["NDK_VER"]
           spec = Path("buildozer.spec").read_text(encoding="utf-8")
           extra = (
               f"\nandroid.sdk_path = {sdk_root}"
-              f"\nandroid.ndk_path = {sdk_root}/ndk/25.2.9519653"
+              f"\nandroid.ndk_path = {sdk_root}/ndk/{ndk_ver}"
               f"\nandroid.skip_update = True\n"
           )
           spec = spec.replace("\n[buildozer]", extra + "\n[buildozer]")
           Path("buildozer.spec").write_text(spec, encoding="utf-8")
-          print("Configured buildozer.spec with SDK:", sdk_root)
+          print("Configured buildozer.spec with SDK:", sdk_root, "NDK:", ndk_ver)
           EOF
 
       - name: Build Debug APK
@@ -113,7 +113,7 @@ jobs:
             .buildozer/android/platform/build-arm64-v8a/packages
             .buildozer/android/platform/build-arm64-v8a/build/other_builds
             .buildozer/android/platform/build-arm64-v8a/dists
-          key: buildozer-arm64-v2-${{ github.run_id }}
+          key: buildozer-arm64-ndk28-v3-${{ github.run_id }}
 
       - name: Upload VisionMate APK Artifact
         uses: actions/upload-artifact@v4
