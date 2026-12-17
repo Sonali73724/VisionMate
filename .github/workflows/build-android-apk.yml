@@ -31,6 +31,24 @@ jobs:
           python -m pip install --upgrade pip setuptools wheel
           pip install buildozer cython==0.29.36
 
+      - name: Prepare stable Android SDK, Build-Tools 34.0.0 & NDK 25b
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-33" "build-tools;34.0.0" "ndk;25.2.9519653"
+          python - <<EOF
+          from pathlib import Path
+          spec = Path("buildozer.spec").read_text(encoding="utf-8")
+          extra = (
+              f"\nandroid.sdk_path = {SDK_ROOT}"
+              f"\nandroid.ndk_path = {SDK_ROOT}/ndk/25.2.9519653"
+              f"\nandroid.skip_update = True\n"
+          )
+          spec = spec.replace("\n[buildozer]", extra + "\n[buildozer]")
+          Path("buildozer.spec").write_text(spec, encoding="utf-8")
+          EOF
+
       - name: Build Debug APK
         run: |
           yes | buildozer android debug

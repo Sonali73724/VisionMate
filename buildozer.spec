@@ -10,7 +10,7 @@ source.exclude_dirs = tests,__pycache__,.git,.pytest_cache,venv,.venv,.github,bi
 version = 1.0.0
 
 # Mobile-optimized Python dependencies (OpenCV DNN runs exported yolov8n.onnx natively)
-requirements = python3,kivy==2.3.0,kivymd==2.0.0,materialyoucolor,asynckivy,asyncgui,exceptiongroup,opencv,numpy,pillow,plyer,pyjnius,android,requests,urllib3,certifi,charset-normalizer,idna
+requirements = python3,kivy==2.3.0,kivymd==2.0.0,materialshapes,materialyoucolor,asynckivy,asyncgui,exceptiongroup,opencv,numpy,pillow,plyer,pyjnius,android,requests,urllib3,certifi,charset-normalizer,idna
 
 orientation = portrait
 fullscreen = 0
@@ -19,6 +19,7 @@ fullscreen = 0
 android.permissions = CAMERA,RECORD_AUDIO,VIBRATE,ACCESS_FINE_LOCATION,ACCESS_COARSE_LOCATION,SEND_SMS,INTERNET,WAKE_LOCK
 
 # Native Android ML Kit Text Recognition for fast on-device OCR
+android.enable_androidx = True
 android.gradle_dependencies = com.google.mlkit:text-recognition:16.0.0
 
 # Android SDK / NDK targets

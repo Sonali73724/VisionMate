@@ -2,6 +2,7 @@
 python3
 kivy==2.3.0
 kivymd==2.0.0
+materialshapes
 materialyoucolor
 asynckivy
 asyncgui
