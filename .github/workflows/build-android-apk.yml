@@ -18,6 +18,12 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Set up Java 17 (required by Android Gradle & ML Kit)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
       - name: Configure IPv4-only DNS for Python urllib
         run: |
           python - <<'EOF'
@@ -47,7 +53,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            git zip unzip openjdk-17-jdk python3-pip autoconf automake libtool \
+            git zip unzip python3-pip autoconf automake libtool \
             libltdl-dev lld pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev \
             libtinfo5 cmake libffi-dev libssl-dev
 
@@ -56,16 +62,16 @@ jobs:
           python -m pip install --upgrade pip setuptools wheel
           pip install buildozer cython==3.0.11
 
-      - name: Restore Buildozer cache
+      - name: Restore Buildozer compiled packages cache
         id: cache-restore
         uses: actions/cache/restore@v4
         with:
           path: |
             .buildozer/android/platform/build-arm64-v8a/packages
             .buildozer/android/platform/build-arm64-v8a/build/other_builds
-            .buildozer/android/platform/build-arm64-v8a/dists
-          key: buildozer-arm64-ndk28-v3-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-arm64-ndk28-v4-${{ hashFiles('buildozer.spec') }}
           restore-keys: |
+            buildozer-arm64-ndk28-v4-
             buildozer-arm64-ndk28-v3-
 
       - name: Prepare stable Android SDK, Build-Tools 34.0.0 & NDK 28c
@@ -103,7 +109,16 @@ jobs:
 
       - name: Build Debug APK
         run: |
-          yes | buildozer android debug
+          rm -rf .buildozer/android/platform/build-arm64-v8a/dists
+          buildozer android debug </dev/null || {
+            echo "=== GRADLE DIAGNOSTIC ==="
+            if [ -x .buildozer/android/platform/build-arm64-v8a/dists/visionmate/gradlew ]; then
+              (cd .buildozer/android/platform/build-arm64-v8a/dists/visionmate && ./gradlew assembleDebug --stacktrace --no-daemon) || true
+            else
+              ls -la .buildozer/android/platform/build-arm64-v8a/dists/visionmate || true
+            fi
+            exit 1
+          }
 
       - name: Save Buildozer cache
         if: always()
@@ -112,8 +127,7 @@ jobs:
           path: |
             .buildozer/android/platform/build-arm64-v8a/packages
             .buildozer/android/platform/build-arm64-v8a/build/other_builds
-            .buildozer/android/platform/build-arm64-v8a/dists
-          key: buildozer-arm64-ndk28-v3-${{ github.run_id }}
+          key: buildozer-arm64-ndk28-v4-${{ github.run_id }}
 
       - name: Upload VisionMate APK Artifact
         uses: actions/upload-artifact@v4
