@@ -65,6 +65,8 @@ def make_button(
         size_hint_min_x=0,
         height=dp(height_dp),
     )
+    btn._vm_text_label = lbl_widget  # type: ignore[attr-defined]
+    btn._vm_icon_widget = icon_widget  # type: ignore[attr-defined]
     if icon_widget is not None:
         lbl_widget.bind(pos=lambda *_a: setattr(icon_widget, "x", lbl_widget.x - icon_widget.width - dp(6)))
     btn.bind(on_release=on_release)

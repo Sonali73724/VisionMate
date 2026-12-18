@@ -44,6 +44,8 @@ def test_intent_parser_opens_all_modules_by_name() -> None:
         "object finder": "object_finder",
         "navigation": "navigation",
         "smart navigation": "navigation",
+        "people": "people",
+        "people and faces": "people",
         "emergency": "emergency",
         "emergency assistance": "emergency",
         "settings": "settings",

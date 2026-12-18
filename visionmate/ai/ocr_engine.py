@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 
 from visionmate.ai.types import OCRResult
-from visionmate.core.platform_utils import is_android
+from visionmate.core.platform_utils import is_android, run_on_android_ui_thread
 
 logger = logging.getLogger(__name__)
 
@@ -130,24 +130,33 @@ class OCREngine:
             warnings=warnings,
         )
 
+    @staticmethod
+    def _format_mlkit_error(exc: object) -> str:
+        raw = str(exc or "").strip()
+        lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+        if not lines:
+            return "unknown ML Kit error"
+        head = " | ".join(lines[:2])
+        return (head[:157] + "...") if len(head) > 160 else head
+
     def _run_android_mlkit(self, frame: np.ndarray) -> Optional[OCRResult]:
-        """Run Google ML Kit Text Recognition natively on Android via pyjnius."""
+        """Run Google ML Kit Text Recognition natively on Android via pyjnius on UI thread PathClassLoader."""
         if not is_android():
             return None
         self._last_mlkit_error = ""
         tmp_path = None
-        bitmap = None
+        holder: dict[str, object] = {}
         try:
             import os
             import tempfile
             import time
             from jnius import autoclass  # type: ignore
 
-            # Upscale small frames so label text is crisp for ML Kit
+            # Upscale small frames so label/document text is crisp for ML Kit
             img = frame
             h, w = img.shape[:2]
-            if max(h, w) < 1000:
-                scale = 1000.0 / max(1, max(h, w))
+            if max(h, w) < 1200:
+                scale = 1200.0 / max(1, max(h, w))
                 img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
 
             fd, tmp_path = tempfile.mkstemp(prefix="vm_ocr_", suffix=".jpg")
@@ -156,32 +165,70 @@ class OCREngine:
                 self._last_mlkit_error = "cv2.imwrite failed"
                 return None
 
-            BitmapFactory = autoclass("android.graphics.BitmapFactory")
-            InputImage = autoclass("com.google.mlkit.vision.common.InputImage")
-            TextRecognition = autoclass("com.google.mlkit.vision.text.TextRecognition")
-            TextRecognizerOptions = autoclass("com.google.mlkit.vision.text.latin.TextRecognizerOptions")
+            def _start_mlkit_task() -> None:
+                # Resolving third-party Gradle classes (com.google.mlkit.*) requires APK PathClassLoader
+                # on Android's UI/main thread rather than a background Python thread's BootClassLoader.
+                BitmapFactory = autoclass("android.graphics.BitmapFactory")
+                InputImage = autoclass("com.google.mlkit.vision.common.InputImage")
+                TextRecognition = autoclass("com.google.mlkit.vision.text.TextRecognition")
+                try:
+                    TextRecognizerOptions = autoclass(
+                        "com.google.mlkit.vision.text.latin.TextRecognizerOptions"
+                    )
+                    options = TextRecognizerOptions.DEFAULT_OPTIONS
+                except Exception:
+                    Builder = autoclass(
+                        "com.google.mlkit.vision.text.latin.TextRecognizerOptions$Builder"
+                    )
+                    options = Builder().build()
 
-            bitmap = BitmapFactory.decodeFile(tmp_path)
-            if bitmap is None:
-                self._last_mlkit_error = "BitmapFactory.decodeFile returned None"
+                bitmap = BitmapFactory.decodeFile(tmp_path)
+                if bitmap is None:
+                    raise RuntimeError("BitmapFactory.decodeFile returned None")
+                holder["bitmap"] = bitmap
+                image = InputImage.fromBitmap(bitmap, 0)
+                recognizer = TextRecognition.getClient(options)
+                holder["recognizer"] = recognizer
+                holder["task"] = recognizer.process(image)
+
+            run_on_android_ui_thread(_start_mlkit_task, wait=True, timeout=10.0)
+            task = holder.get("task")
+            if task is None:
+                self._last_mlkit_error = "ML Kit task did not start"
                 return None
 
-            image = InputImage.fromBitmap(bitmap, 0)
-            recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-            task = recognizer.process(image)
+            def _poll_mlkit_task() -> tuple[bool, bool, str, str]:
+                if not task.isComplete():
+                    return (False, False, "", "")
+                if not task.isSuccessful():
+                    exc_obj = task.getException()
+                    msg = exc_obj.getMessage() if exc_obj else "task failed"
+                    return (True, False, "", str(msg or "task failed"))
+                res_obj = task.getResult()
+                txt = str(res_obj.getText() or "") if res_obj is not None else ""
+                return (True, True, txt, "")
+
             deadline = time.monotonic() + 8.0
-            while not task.isComplete() and time.monotonic() < deadline:
-                time.sleep(0.03)
-            if not task.isComplete():
+            finished = False
+            succeeded = False
+            extracted_raw = ""
+            task_err = ""
+            while time.monotonic() < deadline:
+                finished, succeeded, extracted_raw, task_err = run_on_android_ui_thread(
+                    _poll_mlkit_task, wait=True, timeout=4.0
+                )
+                if finished:
+                    break
+                time.sleep(0.05)
+
+            if not finished:
                 self._last_mlkit_error = "ML Kit timed out"
                 return None
-            if not task.isSuccessful():
-                exc_obj = task.getException()
-                self._last_mlkit_error = str(exc_obj.getMessage() if exc_obj else "task failed")
+            if not succeeded:
+                self._last_mlkit_error = self._format_mlkit_error(task_err)
                 return None
 
-            result = task.getResult()
-            cleaned = self._clean_text(str(result.getText() or ""))
+            cleaned = self._clean_text(extracted_raw)
             return OCRResult(
                 text=cleaned,
                 confidence=0.88 if cleaned else 0.0,
@@ -189,13 +236,14 @@ class OCREngine:
                 line_count=len([ln for ln in cleaned.splitlines() if ln.strip()]),
             )
         except Exception as exc:
-            self._last_mlkit_error = str(exc)
+            self._last_mlkit_error = self._format_mlkit_error(exc)
             logger.debug("Android ML Kit OCR failed: %s", exc)
             return None
         finally:
+            bitmap = holder.get("bitmap")
             if bitmap is not None:
                 try:
-                    bitmap.recycle()
+                    run_on_android_ui_thread(lambda: bitmap.recycle(), wait=False)
                 except Exception:
                     pass
             if tmp_path:

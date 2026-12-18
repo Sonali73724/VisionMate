@@ -73,7 +73,7 @@ class HomeDashboardScreen(VisionMateBaseScreen):
             ("Find Object", "Locate lost items", "crosshairs-gps", theme.STATUS_SAFE, lambda: self.go_to("object_finder")),
             ("Navigation", "Doors, stairs & path", "compass", theme.ACCENT_CYAN, lambda: self.go_to("navigation")),
             ("Currency Scan", "Identify cash notes", "cash", theme.ACCENT_AMBER, lambda: self.go_to("currency")),
-            ("People & Faces", "Count & consent lookup", "account-group", theme.ACCENT_INDIGO, self._quick_faces),
+            ("People & Faces", "Count & consent lookup", "account-group", theme.ACCENT_INDIGO, lambda: self.go_to("people")),
             ("Emergency SOS", "Alert trusted contacts", "alert-octagon", theme.STATUS_DANGER, lambda: self.go_to("emergency")),
             ("Settings", "Voice, speed & privacy", "cog", theme.TEXT_SECONDARY, lambda: self.go_to("settings")),
             ("Repeat Last", "Hear last instruction", "replay", theme.STATUS_SAFE, lambda: self.coordinator.tts.repeat_last()),

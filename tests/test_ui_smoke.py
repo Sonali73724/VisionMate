@@ -22,6 +22,7 @@ def test_all_eleven_screens_build_without_error(tmp_path) -> None:
             "object_finder",
             "navigation",
             "currency",
+            "people",
             "emergency",
             "settings",
         ]
@@ -31,6 +32,16 @@ def test_all_eleven_screens_build_without_error(tmp_path) -> None:
             scr = sm.get_screen(name)
             scr.on_pre_enter()
             assert len(scr.children) >= 1
+
+        login_scr = sm.get_screen("login")
+        login_scr._set_mode("register", announce=False)
+        assert login_scr._mode == "register"
+        login_scr._user_field.text = "SonaliTest"
+        login_scr._pin_field.text = "1234"
+        login_scr._confirm_pin_field.text = "1234"
+        login_scr._submit_primary()
+        assert coord.settings_mgr.settings.active_user == "SonaliTest"
+        assert sm.current == "home"
 
         settings_scr = sm.get_screen("settings")
         settings_scr._set_language("Hindi", "hi-IN")

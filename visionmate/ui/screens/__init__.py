@@ -10,6 +10,7 @@ from visionmate.ui.screens.voice_assistant_screen import VoiceAssistantScreen
 from visionmate.ui.screens.object_finder_screen import ObjectFinderScreen
 from visionmate.ui.screens.navigation_screen import NavigationScreen
 from visionmate.ui.screens.currency_screen import CurrencyScanScreen
+from visionmate.ui.screens.people_screen import PeopleFacesScreen
 from visionmate.ui.screens.emergency_screen import EmergencyScreen
 from visionmate.ui.screens.settings_screen import SettingsScreen
 
@@ -24,6 +25,7 @@ __all__ = [
     "ObjectFinderScreen",
     "NavigationScreen",
     "CurrencyScanScreen",
+    "PeopleFacesScreen",
     "EmergencyScreen",
     "SettingsScreen",
 ]

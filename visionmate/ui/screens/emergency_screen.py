@@ -18,7 +18,7 @@ from visionmate.voice import SpeechPriority
 class EmergencyScreen(VisionMateBaseScreen):
     screen_title = "Emergency SOS"
     spoken_intro = (
-        "Emergency SOS screen. Location alerts are only sent after your explicit confirmation."
+        "Emergency SOS screen. Location alerts and emergency call are triggered only after your explicit confirmation."
     )
 
     def __init__(self, coordinator, app_ref, **kwargs) -> None:
@@ -50,7 +50,7 @@ class EmergencyScreen(VisionMateBaseScreen):
         )
         sos_card.bind(minimum_height=sos_card.setter("height"))
         self._status_lbl = MDLabel(
-            text="Tap Request SOS below. You will be asked to confirm before sharing your location.",
+            text="Tap Request SOS below. Confirming will alert and call your trusted contact.",
             theme_text_color="Custom",
             text_color=theme.TEXT_PRIMARY,
             bold=True,
@@ -73,14 +73,14 @@ class EmergencyScreen(VisionMateBaseScreen):
         self._confirm_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(52), spacing=dp(8))
         self._confirm_row.add_widget(
             make_button(
-                text="Confirm SOS",
-                icon="check-bold",
+                text="Confirm SOS & Call",
+                icon="phone-alert",
                 on_release=lambda *_: self._confirm_sos(),
                 bg_color=theme.ACCENT_AMBER,
                 text_color=theme.TEXT_DARK,
                 height_dp=48,
                 font_size_sp=13,
-                size_hint_x=0.58,
+                size_hint_x=0.60,
             )
         )
         self._confirm_row.add_widget(
@@ -92,7 +92,7 @@ class EmergencyScreen(VisionMateBaseScreen):
                 text_color=theme.TEXT_PRIMARY,
                 height_dp=48,
                 font_size_sp=13,
-                size_hint_x=0.42,
+                size_hint_x=0.40,
             )
         )
         sos_card.add_widget(self._confirm_row)

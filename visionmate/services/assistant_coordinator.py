@@ -423,7 +423,7 @@ class AssistantCoordinator:
 
         if intent == VoiceIntent.FACE_AWARENESS:
             if frame is None:
-                self._request_screen("live_detection", suppress_intro=True)
+                self._request_screen("people", suppress_intro=True)
             res = self.analyze_faces_from_frame(frame)
             return parsed, res.spoken_summary
 
@@ -483,16 +483,38 @@ class AssistantCoordinator:
             return parsed, msg
 
         if intent == VoiceIntent.NAVIGATE_SCREEN and parsed.target_screen:
-            if parsed.target_screen in ("live_detection", "ocr", "object_finder", "navigation", "currency"):
+            target = parsed.target_screen
+            camera_modules = ("live_detection", "ocr", "object_finder", "navigation", "currency", "people")
+            if target in camera_modules:
                 self.camera.start_async()
-            elif parsed.target_screen == "home":
+            elif target == "home":
                 self.camera.pause()
-            self._request_screen(parsed.target_screen, suppress_intro=False)
-            msg = (
-                "Returning to home screen."
-                if parsed.target_screen == "home"
-                else f"Opening {parsed.target_screen.replace('_', ' ')} screen."
-            )
+            self._request_screen(target, suppress_intro=(target in camera_modules and frame is not None))
+            if target == "home":
+                msg = "Returning to home screen."
+                self.speak(msg, priority=SpeechPriority.HIGH, interrupt=True)
+                return parsed, msg
+
+            # Open the module AND immediately run its core action when running interactively or frame is available
+            if target in ("ocr", "currency", "live_detection", "navigation", "people") and (
+                frame is not None or self.camera.get_latest_frame()[0] is not None or not self.tts.headless
+            ):
+                if target == "ocr":
+                    res = self.read_text_from_frame(frame)
+                    return parsed, res.text or "No clear text detected."
+                if target == "currency":
+                    res = self.recognize_currency_from_frame(frame)
+                    return parsed, res.spoken_message
+                if target == "live_detection":
+                    return parsed, self.describe_surroundings(frame)
+                if target == "navigation":
+                    nav = self.get_navigation_guidance(frame)
+                    return parsed, nav.primary_instruction
+                if target == "people":
+                    res = self.analyze_faces_from_frame(frame)
+                    return parsed, res.spoken_summary
+
+            msg = f"Opening {target.replace('_', ' ')} screen."
             self.speak(msg, priority=SpeechPriority.HIGH, interrupt=True)
             return parsed, msg
 

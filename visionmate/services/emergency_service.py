@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-from visionmate.core.platform_utils import is_android
+from visionmate.core.platform_utils import has_android_permission, is_android, run_on_android_ui_thread
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +28,7 @@ class SOSDispatchResult:
     recipients_notified: list[str]
     location: tuple[float, float] | None
     message: str
+    call_initiated: bool = False
 
 
 class EmergencyService:
@@ -42,10 +43,12 @@ class EmergencyService:
         contacts_path: Path | str,
         sms_sender: Optional[Callable[[str, str], bool]] = None,
         location_provider: Optional[Callable[[], tuple[float, float] | None]] = None,
+        call_sender: Optional[Callable[[str], bool]] = None,
     ) -> None:
         self.contacts_path = Path(contacts_path)
         self._sms_sender = sms_sender
         self._location_provider = location_provider
+        self._call_sender = call_sender
         self._contacts: list[EmergencyContact] = self._load_contacts()
         self._pending_authorization: bool = False
         self._pending_requested_at: float = 0.0
@@ -176,11 +179,19 @@ class EmergencyService:
             if self._send_sms(contact.phone, alert_body):
                 notified.append(f"{contact.name} ({contact.phone})")
 
-        if not notified and is_android():
+        primary_contact = self._contacts[0]
+        call_initiated = self._place_emergency_call(primary_contact.phone)
+        called_recipient = f"{primary_contact.name} ({primary_contact.phone})"
+
+        if not notified and not call_initiated and is_android():
             phones = ";".join(c.phone for c in self._contacts if c.phone)
             opened_composer = self._open_android_sms_composer(phones, alert_body)
 
-        if notified:
+        if notified and call_initiated:
+            summary = f"Calling {called_recipient} and SOS alert sent to {', '.join(notified)}."
+        elif call_initiated:
+            summary = f"Calling trusted contact {called_recipient} now with your SOS alert."
+        elif notified:
             summary = f"SOS alert sent to {', '.join(notified)}."
         elif opened_composer:
             summary = "Opened SMS app with your SOS alert and location. Tap Send to alert your contacts."
@@ -190,15 +201,53 @@ class EmergencyService:
                 "or SMS permission on Android."
             )
 
+        recipients = list(notified)
+        if not recipients and call_initiated:
+            recipients = [called_recipient]
+        elif not recipients and opened_composer:
+            recipients = [c.name for c in self._contacts]
+
         result = SOSDispatchResult(
-            dispatched=bool(notified) or opened_composer,
+            dispatched=bool(notified) or call_initiated or opened_composer,
             authorized=True,
-            recipients_notified=notified if notified else ([c.name for c in self._contacts] if opened_composer else []),
+            recipients_notified=recipients,
             location=coords,
             message=summary,
+            call_initiated=call_initiated,
         )
         self.dispatch_log.append(result)
         return result
+
+    def _place_emergency_call(self, phone: str) -> bool:
+        """Automatically call the saved emergency contact after explicit SOS confirmation."""
+        if not phone:
+            return False
+        if self._call_sender is not None:
+            return bool(self._call_sender(phone))
+
+        if is_android():
+            try:
+                from jnius import autoclass  # type: ignore
+
+                Intent = autoclass("android.content.Intent")
+                Uri = autoclass("android.net.Uri")
+                PythonActivity = autoclass("org.kivy.android.PythonActivity")
+                activity = PythonActivity.mActivity
+                if activity is None:
+                    return False
+
+                action = Intent.ACTION_CALL if has_android_permission("CALL_PHONE") else Intent.ACTION_DIAL
+
+                def _start_call() -> None:
+                    call_intent = Intent(action, Uri.parse(f"tel:{phone}"))
+                    call_intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    activity.startActivity(call_intent)
+
+                run_on_android_ui_thread(_start_call, wait=True, timeout=4.0)
+                return True
+            except Exception as exc:
+                logger.debug("Android emergency call failed: %s", exc)
+        return False
 
     def _send_sms(self, phone: str, message: str) -> bool:
         if self._sms_sender is not None:

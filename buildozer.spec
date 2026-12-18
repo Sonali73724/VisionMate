@@ -23,7 +23,7 @@ orientation = portrait
 fullscreen = 0
 
 # Android runtime & manifest permissions
-android.permissions = CAMERA,RECORD_AUDIO,VIBRATE,ACCESS_FINE_LOCATION,ACCESS_COARSE_LOCATION,SEND_SMS,INTERNET,WAKE_LOCK
+android.permissions = CAMERA,RECORD_AUDIO,VIBRATE,ACCESS_FINE_LOCATION,ACCESS_COARSE_LOCATION,SEND_SMS,CALL_PHONE,INTERNET,WAKE_LOCK
 android.extra_manifest_xml = android_extra_manifest.xml
 
 # Native Android ML Kit Text Recognition for fast on-device OCR

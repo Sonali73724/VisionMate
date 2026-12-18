@@ -23,6 +23,7 @@ from visionmate.ui.screens import (
     ObjectFinderScreen,
     OCRReadingScreen,
     OnboardingScreen,
+    PeopleFacesScreen,
     SettingsScreen,
     SplashScreen,
     VoiceAssistantScreen,
@@ -52,6 +53,7 @@ class VisionMateApp(MDApp):
 
         if not is_android():
             Window.size = (410, 780)
+        Window.softinput_mode = "below_target"
 
         request_android_permissions()
         self.coordinator.audio_cues.ensure_sound_assets()
@@ -71,6 +73,7 @@ class VisionMateApp(MDApp):
             ObjectFinderScreen(self.coordinator, self, name="object_finder"),
             NavigationScreen(self.coordinator, self, name="navigation"),
             CurrencyScanScreen(self.coordinator, self, name="currency"),
+            PeopleFacesScreen(self.coordinator, self, name="people"),
             EmergencyScreen(self.coordinator, self, name="emergency"),
             SettingsScreen(self.coordinator, self, name="settings"),
         )
@@ -114,17 +117,22 @@ class VisionMateApp(MDApp):
 
     def on_pause(self) -> bool:
         self.coordinator.camera.pause()
+        self.coordinator.wake_word.pause(wait_release_s=0.4)
         return True
 
     def on_resume(self) -> None:
+        self.coordinator.apply_settings_to_subsystems()
         if self.sm is not None and self.sm.current in (
             "live_detection",
             "ocr",
             "object_finder",
             "navigation",
             "currency",
+            "people",
         ):
             self.coordinator.camera.resume()
+        if not self._voice_session_active and self.coordinator.settings_mgr.settings.wake_word_enabled:
+            self.coordinator.wake_word.resume()
 
     def _on_stop_word_detected(self) -> None:
         self._voice_session_active = False
@@ -143,6 +151,7 @@ class VisionMateApp(MDApp):
         """Execute a spoken command inside Active Voice Mode (runs on WakeWord worker thread)."""
         if not self._voice_session_active:
             return
+        self.coordinator.wake_word.pause(wait_release_s=0.6)
         Clock.schedule_once(lambda _dt: self._notify_current_screen_status(f"Heard: {text}"))
         parsed, reply = self.coordinator.handle_voice_command(text)
         Clock.schedule_once(lambda _dt: self._notify_current_screen_status(reply))
@@ -152,6 +161,9 @@ class VisionMateApp(MDApp):
             self._resume_wake_after_tts()
         else:
             self.coordinator.tts.wait_until_idle(timeout_s=8.0)
+            if self._voice_session_active and self.coordinator.wake_word.is_running:
+                self.coordinator.wake_word.set_active_mode(True)
+                self.coordinator.wake_word.resume()
 
     def _on_wake_word_detected(self, trailing_command: str) -> None:
         """Triggered automatically without any tap when predefined wake word is spoken."""
@@ -162,6 +174,7 @@ class VisionMateApp(MDApp):
         self._silent_turns = 0
 
         def _enter_active_mode() -> None:
+            self.coordinator.wake_word.pause(wait_release_s=0.8)
             # Pre-open camera immediately when wake word ("Hey Vision" / "Speak") is spoken
             self.coordinator.camera.start_async()
             self.coordinator.haptics.vibrate(HapticPattern.SUCCESS)
@@ -223,8 +236,7 @@ class VisionMateApp(MDApp):
 
         def _approve_and_start() -> None:
             use_stream = self.coordinator.wake_word.is_running
-            if not use_stream:
-                self.coordinator.wake_word.pause(wait_release_s=1.2)
+            self.coordinator.wake_word.pause(wait_release_s=1.0)
             self.coordinator.tts.speak_and_wait(
                 "Voice Assistant enabled. You can speak now.",
                 priority=SpeechPriority.HIGH,
@@ -290,13 +302,6 @@ class VisionMateApp(MDApp):
         if not started:
             self._voice_session_active = False
             self._resume_wake_after_tts()
-
-    def on_pause(self):
-        self.coordinator.camera.pause()
-        return True
-
-    def on_resume(self):
-        self.coordinator.apply_settings_to_subsystems()
 
     def on_stop(self) -> None:
         self.coordinator.shutdown()

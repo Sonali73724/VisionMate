@@ -126,10 +126,25 @@ jobs:
             fi
             exit 1
           }
-          echo "=== VERIFYING BUNDLED cv2 & materialyoucolor ==="
+          echo "=== VERIFYING BUNDLED cv2 & materialyoucolor & ML Kit DEX ==="
           find .buildozer/android/platform/build-arm64-v8a/build/python-installs -maxdepth 4 \( -name "cv2*.so" -o -name "color_spec.py" \)
           test -n "$(find .buildozer/android/platform/build-arm64-v8a/build/python-installs -name 'cv2*.so')"
           test -n "$(find .buildozer/android/platform/build-arm64-v8a/build/python-installs -name 'color_spec.py')"
+          python - <<'EOF'
+          import glob, zipfile
+          apks = glob.glob("bin/*.apk")
+          assert apks, "No APK found in bin/"
+          with zipfile.ZipFile(apks[0]) as zf:
+              dex_names = [n for n in zf.namelist() if n.endswith(".dex")]
+              dex_blob = b"".join(zf.read(n) for n in dex_names)
+          for desc in (
+              b"Lcom/google/mlkit/vision/common/InputImage;",
+              b"Lcom/google/mlkit/vision/text/TextRecognition;",
+              b"Lcom/google/mlkit/vision/text/latin/TextRecognizerOptions;",
+          ):
+              assert desc in dex_blob, f"Missing ML Kit descriptor in APK DEX ({dex_names}): {desc!r}"
+          print("Verified ML Kit DEX descriptors in", apks[0], "across", dex_names)
+          EOF
 
       - name: Save Buildozer cache
         if: always()

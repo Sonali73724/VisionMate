@@ -15,19 +15,23 @@ from visionmate.services.navigation_service import NavigationService
 
 def test_emergency_requires_explicit_authorization(tmp_path) -> None:
     sent: list[tuple[str, str]] = []
+    calls: list[str] = []
     svc = EmergencyService(
         contacts_path=tmp_path / "contacts.json",
         sms_sender=lambda phone, msg: sent.append((phone, msg)) or True,
         location_provider=lambda: (28.6139, 77.2090),
+        call_sender=lambda phone: calls.append(phone) or True,
     )
 
     ok, _ = svc.add_contact("Riya", "+919876543210", "Sister")
     assert ok
 
-    # Unauthorized send must be blocked
+    # Unauthorized send must block both SMS and emergency call
     blocked = svc.confirm_and_send_sos(user_authorized=False)
     assert not blocked.dispatched
+    assert not blocked.call_initiated
     assert len(sent) == 0
+    assert len(calls) == 0
 
     prompt = svc.request_sos()
     assert svc.is_pending_authorization
@@ -35,8 +39,10 @@ def test_emergency_requires_explicit_authorization(tmp_path) -> None:
 
     sent_res = svc.confirm_and_send_sos(user_authorized=True, share_location=True)
     assert sent_res.dispatched is True
+    assert sent_res.call_initiated is True
     assert sent_res.location == (28.6139, 77.2090)
     assert len(sent) == 1
+    assert calls == ["+919876543210"]
     assert "28.6139,77.209" in sent[0][1]
 
 

@@ -10,7 +10,7 @@ import time
 from typing import Callable, Iterable, Optional
 
 from visionmate.config.constants import PREDEFINED_WAKE_WORDS
-from visionmate.core.platform_utils import is_android
+from visionmate.core.platform_utils import has_android_permission, is_android
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +87,7 @@ class WakeWordListener:
         self._thread: Optional[threading.Thread] = None
         self._mic_released_event = threading.Event()
         self._mic_released_event.set()
+        self._cancel_event = threading.Event()
         self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="WakeSTT")
 
     @staticmethod
@@ -134,22 +135,24 @@ class WakeWordListener:
 
     def pause(self, wait_release_s: float = 0.0) -> None:
         self._paused = True
+        self._cancel_event.set()
         if wait_release_s > 0:
             self._mic_released_event.wait(timeout=wait_release_s)
 
     def resume(self) -> None:
+        self._cancel_event.clear()
         self._paused = False
 
     def start(self) -> bool:
         if not self.enabled or self._running:
             return False
-        if is_android():
-            return False
 
         self._running = True
         self._paused = False
+        self._cancel_event.clear()
+        target = self._listen_loop_android if is_android() else self._listen_loop
         self._thread = threading.Thread(
-            target=self._listen_loop,
+            target=target,
             name="VisionMateWakeWordThread",
             daemon=True,
         )
@@ -160,6 +163,7 @@ class WakeWordListener:
         self._running = False
         self._paused = True
         self._active_mode = False
+        self._cancel_event.set()
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=2.0)
         self._thread = None
@@ -181,6 +185,68 @@ class WakeWordListener:
         if triggered and self.on_wake:
             self.on_wake(trailing)
         return triggered
+
+    def _listen_loop_android(self) -> None:
+        """Continuous hands-free Android SpeechRecognizer turn loop (no popup UI)."""
+        from visionmate.voice.speech_recognizer import SpeechRecognizerService
+
+        was_busy = False
+        while self._running and self.enabled:
+            if not has_android_permission("RECORD_AUDIO"):
+                self._mic_released_event.set()
+                time.sleep(0.6)
+                continue
+
+            busy_now = bool(self.is_busy_fn and self.is_busy_fn())
+            if self._paused or busy_now:
+                if busy_now:
+                    was_busy = True
+                self._mic_released_event.set()
+                time.sleep(0.15)
+                continue
+
+            if was_busy:
+                was_busy = False
+                # Brief tail so speaker echo settles before reopening Android SpeechRecognizer
+                time.sleep(0.32)
+                if self._paused or not self._running or (self.is_busy_fn and self.is_busy_fn()):
+                    continue
+
+            try:
+                self._mic_released_event.clear()
+                self._cancel_event.clear()
+                turn_timeout = 6.0 if self._active_mode else 4.2
+                transcript, fatal_err, _code = SpeechRecognizerService.recognize_android_once(
+                    language=self.language,
+                    timeout=turn_timeout,
+                    offline_only=self.offline_only,
+                    cancel_event=self._cancel_event,
+                )
+                if fatal_err == "recognition_service_unavailable":
+                    logger.info("Android SpeechRecognizer service unavailable; stopping wake loop.")
+                    self._running = False
+                    break
+                if fatal_err == "busy":
+                    time.sleep(0.45)
+                    continue
+                if fatal_err:
+                    logger.debug("Android wake turn notice: %s", fatal_err)
+                    time.sleep(1.2)
+                    continue
+
+                if (
+                    transcript
+                    and self._running
+                    and not self._paused
+                    and not (self.is_busy_fn and self.is_busy_fn())
+                ):
+                    logger.info("Android voice heard: %s", transcript)
+                    self.process_transcript(transcript)
+            except Exception as exc:
+                logger.debug("Android wake loop error: %s", exc)
+                time.sleep(1.0)
+            finally:
+                self._mic_released_event.set()
 
     def _listen_loop(self) -> None:
         try:
