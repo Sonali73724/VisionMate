@@ -6,10 +6,13 @@ from kivy.clock import Clock
 from kivy.graphics import Color, Ellipse, Line
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.image import Image
 from kivy.uix.widget import Widget
+from kivymd.uix.card import MDCard
 from kivymd.uix.label import MDLabel
 
 from visionmate.config.constants import APP_NAME, APP_TAGLINE
+from visionmate.core.platform_utils import get_asset_path
 from visionmate.ui import theme
 from visionmate.ui.widgets import VisionMateBaseScreen, make_button
 from visionmate.voice import SpeechPriority
@@ -51,9 +54,23 @@ class SplashScreen(VisionMateBaseScreen):
         )
         root.add_widget(Widget(size_hint_y=0.25))
 
-        logo_wrap = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(150))
+        logo_wrap = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(160))
         logo_wrap.add_widget(Widget())
-        logo_wrap.add_widget(_VisionLogoWidget())
+        icon_path = get_asset_path("icons", "app_icon.png")
+        if icon_path.exists():
+            logo_card = MDCard(
+                style="filled",
+                theme_bg_color="Custom",
+                md_bg_color=(0.043, 0.075, 0.125, 1),
+                radius=[dp(30)],
+                padding=dp(6),
+                size_hint=(None, None),
+                size=(dp(156), dp(156)),
+            )
+            logo_card.add_widget(Image(source=str(icon_path), fit_mode="contain"))
+            logo_wrap.add_widget(logo_card)
+        else:
+            logo_wrap.add_widget(_VisionLogoWidget())
         logo_wrap.add_widget(Widget())
         root.add_widget(logo_wrap)
 

@@ -11,7 +11,7 @@ from kivymd.app import MDApp
 
 from visionmate.config.constants import APP_NAME
 from visionmate.core.haptics import HapticPattern
-from visionmate.core.platform_utils import is_android, request_android_permissions
+from visionmate.core.platform_utils import get_asset_path, is_android, request_android_permissions
 from visionmate.services import AssistantCoordinator
 from visionmate.ui.screens import (
     CurrencyScanScreen,
@@ -36,6 +36,9 @@ class VisionMateApp(MDApp):
     def __init__(self, coordinator: AssistantCoordinator | None = None, **kwargs) -> None:
         super().__init__(**kwargs)
         self.title = APP_NAME
+        icon_path = get_asset_path("icons", "app_icon.png")
+        if icon_path.exists():
+            self.icon = str(icon_path)
         self.coordinator = coordinator or AssistantCoordinator()
         self.sm: ScreenManager | None = None
         self._voice_session_active = False
