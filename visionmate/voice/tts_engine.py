@@ -465,6 +465,9 @@ class TTSEngine:
         try:
             from jnius import autoclass  # type: ignore
 
+            Looper = autoclass("android.os.Looper")
+            if Looper.myLooper() is None:
+                Looper.prepare()
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
             TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
             self._android_tts = TextToSpeech(PythonActivity.mActivity, None)

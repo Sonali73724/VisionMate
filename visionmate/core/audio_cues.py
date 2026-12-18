@@ -37,7 +37,13 @@ class AudioCuePlayer:
 
     def ensure_sound_assets(self) -> None:
         """Generate crisp offline WAV cues if they do not exist yet."""
-        self.sounds_dir.mkdir(parents=True, exist_ok=True)
+        if all((self.sounds_dir / f"{name}.wav").exists() for name in self.CUE_SPECS):
+            return
+        try:
+            self.sounds_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            logger.debug("Unable to create sounds directory %s: %s", self.sounds_dir, exc)
+            return
         sample_rate = 22050
         for name, (freq, dur, repeats) in self.CUE_SPECS.items():
             wav_path = self.sounds_dir / f"{name}.wav"

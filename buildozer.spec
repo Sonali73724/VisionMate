@@ -5,7 +5,7 @@ package.domain = org.visionmate.assistive
 
 source.dir = .
 source.include_exts = py,png,jpg,jpeg,kv,atlas,wav,json,onnx,xml,txt
-source.exclude_dirs = tests,__pycache__,.git,.pytest_cache,venv,.venv,.github,bin
+source.exclude_dirs = tests,__pycache__,.git,.pytest_cache,venv,.venv,.github,bin,p4a-recipes
 
 version = 1.0.0
 
@@ -30,6 +30,7 @@ android.archs = arm64-v8a
 android.allow_backup = True
 android.accept_sdk_license = True
 p4a.branch = master
+p4a.local_recipes = ./p4a-recipes
 
 [buildozer]
 log_level = 2

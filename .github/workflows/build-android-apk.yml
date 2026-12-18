@@ -69,10 +69,10 @@ jobs:
           path: |
             .buildozer/android/platform/build-arm64-v8a/packages
             .buildozer/android/platform/build-arm64-v8a/build/other_builds
-          key: buildozer-arm64-ndk28-v4-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-arm64-ndk28-v5-${{ hashFiles('buildozer.spec', 'p4a-recipes/**') }}
           restore-keys: |
+            buildozer-arm64-ndk28-v5-
             buildozer-arm64-ndk28-v4-
-            buildozer-arm64-ndk28-v3-
 
       - name: Prepare stable Android SDK, Build-Tools 34.0.0 & NDK 28c
         run: |
@@ -110,6 +110,8 @@ jobs:
       - name: Build Debug APK
         run: |
           rm -rf .buildozer/android/platform/build-arm64-v8a/dists
+          rm -rf .buildozer/android/platform/build-arm64-v8a/build/other_builds/materialyoucolor*
+          rm -rf .buildozer/android/platform/build-arm64-v8a/packages/materialyoucolor
           buildozer android debug </dev/null || {
             echo "=== GRADLE DIAGNOSTIC ==="
             if [ -x .buildozer/android/platform/build-arm64-v8a/dists/visionmate/gradlew ]; then
@@ -127,7 +129,7 @@ jobs:
           path: |
             .buildozer/android/platform/build-arm64-v8a/packages
             .buildozer/android/platform/build-arm64-v8a/build/other_builds
-          key: buildozer-arm64-ndk28-v4-${{ github.run_id }}
+          key: buildozer-arm64-ndk28-v5-${{ github.run_id }}
 
       - name: Upload VisionMate APK Artifact
         uses: actions/upload-artifact@v4
