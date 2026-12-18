@@ -477,6 +477,11 @@ class AssistantCoordinator:
             self.speak(msg, priority=SpeechPriority.HIGH, interrupt=True)
             return parsed, msg
 
+        if intent == VoiceIntent.SWITCH_CAMERA:
+            idx = 1 if parsed.setting_action == "front" else (0 if parsed.setting_action == "back" else None)
+            msg = self.switch_camera(idx)
+            return parsed, msg
+
         if intent == VoiceIntent.NAVIGATE_SCREEN and parsed.target_screen:
             if parsed.target_screen in ("live_detection", "ocr", "object_finder", "navigation", "currency"):
                 self.camera.start_async()
@@ -506,6 +511,15 @@ class AssistantCoordinator:
         )
         self.speak(fallback, priority=SpeechPriority.HIGH, interrupt=True)
         return parsed, fallback
+
+    def switch_camera(self, camera_index: int | None = None) -> str:
+        """Toggle or select Back (0) / Front (1) camera and announce cleanly."""
+        new_idx = self.camera.switch_camera(camera_index)
+        self.settings_mgr.update(camera_index=new_idx)
+        label = "front camera" if new_idx == 1 else "back camera"
+        msg = f"Switched to {label}."
+        self.speak(msg, priority=SpeechPriority.HIGH, interrupt=True)
+        return msg
 
     def enable_voice_assistant(self) -> str:
         """Mark Voice Assistant enabled after predefined wake word is spoken."""

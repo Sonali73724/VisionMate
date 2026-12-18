@@ -32,7 +32,7 @@ class CurrencyScanScreen(VisionMateBaseScreen):
     def build_ui(self) -> None:
         s = self.coordinator.settings_mgr.settings
         root = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
-        root.add_widget(self.build_header("Currency Recognition"))
+        root.add_widget(self.build_header("Currency Recognition", show_cam_switch=True))
 
         self._currency_lbl = MDLabel(
             text=f"Active Currency: {s.preferred_currency}",

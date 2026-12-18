@@ -32,28 +32,41 @@ def make_button(
     size_hint_x: float | None = 1.0,
 ) -> MDButton:
     """Create a large, high-contrast, WCAG-friendly Material 3 button."""
-    children = []
-    if icon:
-        children.append(MDButtonIcon(icon=icon, theme_icon_color="Custom", icon_color=text_color))
-    children.append(
-        MDButtonText(
-            text=text,
-            theme_text_color="Custom",
-            text_color=text_color,
-            bold=True,
-            font_style="Title",
-            role="medium" if font_size_sp >= 16 else "small",
-        )
+    compact = (size_hint_x is not None and size_hint_x <= 0.45) or font_size_sp <= 13
+    lbl_widget = MDButtonText(
+        text=text,
+        theme_text_color="Custom",
+        text_color=text_color,
+        bold=True,
+        font_style="Label" if compact else "Title",
+        role="large" if compact else ("medium" if font_size_sp >= 16 else "small"),
+        pos_hint={"center_x": 0.56 if icon and compact else 0.5, "center_y": 0.5},
     )
+    children = []
+    icon_widget = None
+    if icon:
+        icon_widget = MDButtonIcon(
+            icon=icon,
+            theme_icon_color="Custom",
+            icon_color=text_color,
+            pos_hint={"center_y": 0.5},
+        )
+        children.append(icon_widget)
+    children.append(lbl_widget)
+
     btn = MDButton(
         *children,
         style="filled",
+        theme_width="Custom",
         theme_bg_color="Custom",
         md_bg_color=bg_color,
         radius=theme.BUTTON_RADIUS,
         size_hint=(size_hint_x, None),
+        size_hint_min_x=0,
         height=dp(height_dp),
     )
+    if icon_widget is not None:
+        lbl_widget.bind(pos=lambda *_a: setattr(icon_widget, "x", lbl_widget.x - icon_widget.width - dp(6)))
     btn.bind(on_release=on_release)
     return btn
 
@@ -139,7 +152,7 @@ class CameraFeedView(Image):
     """Displays OpenCV BGR NumPy frames cleanly inside Kivy without blocking."""
 
     def __init__(self, **kwargs) -> None:
-        super().__init__(fit_mode="contain", **kwargs)
+        super().__init__(fit_mode="contain", color=(1, 1, 1, 0), **kwargs)
         with self.canvas.before:
             Color(*theme.BG_SURFACE_ALT)
             self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
@@ -148,6 +161,11 @@ class CameraFeedView(Image):
     def _update_bg(self, *_args) -> None:
         self._bg.pos = self.pos
         self._bg.size = self.size
+
+    def clear_frame(self) -> None:
+        self.color = (1, 1, 1, 0)
+        self.texture = None
+        self.canvas.ask_update()
 
     def update_frame(self, bgr_frame: np.ndarray) -> None:
         if bgr_frame is None or bgr_frame.size == 0:
@@ -159,6 +177,7 @@ class CameraFeedView(Image):
         if self.texture is None or self.texture.size != (w, h):
             self.texture = Texture.create(size=(w, h), colorfmt="rgb")
         self.texture.blit_buffer(flipped.tobytes(), colorfmt="rgb", bufferfmt="ubyte")
+        self.color = (1, 1, 1, 1)
         self.canvas.ask_update()
 
 
@@ -189,12 +208,18 @@ class VisionMateBaseScreen(MDScreen):
     def build_ui(self) -> None:
         """Subclasses override this to construct widgets after MDApp initialization."""
 
-    def build_header(self, title: str, show_back: bool = True, show_mic: bool = True) -> BoxLayout:
+    def build_header(
+        self,
+        title: str,
+        show_back: bool = True,
+        show_mic: bool = True,
+        show_cam_switch: bool = False,
+    ) -> BoxLayout:
         header = BoxLayout(
             orientation="horizontal",
             size_hint_y=None,
-            height=dp(58),
-            padding=(dp(10), dp(6)),
+            height=dp(56),
+            padding=(dp(6), dp(4)),
             spacing=dp(8),
         )
         if show_back:
@@ -206,7 +231,7 @@ class VisionMateBaseScreen(MDScreen):
                 theme_icon_color="Custom",
                 icon_color=theme.TEXT_PRIMARY,
                 size_hint=(None, None),
-                size=(dp(46), dp(46)),
+                size=(dp(44), dp(44)),
             )
             back_btn.bind(on_release=lambda *_: self.go_to("home"))
             header.add_widget(back_btn)
@@ -218,10 +243,26 @@ class VisionMateBaseScreen(MDScreen):
                 text_color=theme.TEXT_PRIMARY,
                 bold=True,
                 font_style="Title",
-                role="large",
+                role="medium",
+                shorten=True,
+                shorten_from="right",
                 valign="center",
             )
         )
+
+        if show_cam_switch:
+            cam_btn = MDIconButton(
+                icon="camera-flip",
+                style="tonal",
+                theme_bg_color="Custom",
+                md_bg_color=theme.BG_SURFACE_ALT,
+                theme_icon_color="Custom",
+                icon_color=theme.ACCENT_CYAN,
+                size_hint=(None, None),
+                size=(dp(44), dp(44)),
+            )
+            cam_btn.bind(on_release=lambda *_: self._toggle_camera_lens())
+            header.add_widget(cam_btn)
 
         if show_mic:
             mic_btn = MDIconButton(
@@ -232,11 +273,20 @@ class VisionMateBaseScreen(MDScreen):
                 theme_icon_color="Custom",
                 icon_color=theme.TEXT_DARK,
                 size_hint=(None, None),
-                size=(dp(48), dp(48)),
+                size=(dp(46), dp(46)),
             )
             mic_btn.bind(on_release=lambda *_: self.trigger_quick_voice())
             header.add_widget(mic_btn)
         return header
+
+    def _toggle_camera_lens(self) -> None:
+        self.coordinator.haptics.vibrate(HapticPattern.TAP)
+        cam_view = getattr(self, "_cam_view", None)
+        if cam_view is not None and hasattr(cam_view, "clear_frame"):
+            cam_view.clear_frame()
+        msg = self.coordinator.switch_camera()
+        if hasattr(self, "set_status_message"):
+            self.set_status_message(msg)
 
     def build_voice_footer(self) -> MDCard:
         bar = MDCard(

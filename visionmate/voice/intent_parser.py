@@ -23,6 +23,7 @@ class VoiceIntent(str, Enum):
     CANCEL_SOS = "cancel_sos"
     NAVIGATE_SCREEN = "navigate_screen"
     SETTINGS_ADJUST = "settings_adjust"
+    SWITCH_CAMERA = "switch_camera"
     STOP_VOICE = "stop_voice"
     LOGOUT = "logout"
     GUEST_LOGIN = "guest_login"
@@ -182,6 +183,13 @@ class IntentParser:
             "गो बैक", "बैक", "बेक", "बैक जाओ", "वापस", "वापस जाओ", "पीछे", "होम पर जाओ",
         ):
             return ParsedIntent(VoiceIntent.NAVIGATE_SCREEN, cleaned, target_screen="home")
+
+        if any(p in low for p in ("front camera", "selfie camera", "फ्रंट कैमरा")):
+            return ParsedIntent(VoiceIntent.SWITCH_CAMERA, cleaned, setting_action="front")
+        if any(p in low for p in ("back camera", "rear camera", "बैक कैमरा")):
+            return ParsedIntent(VoiceIntent.SWITCH_CAMERA, cleaned, setting_action="back")
+        if any(p in low for p in ("switch camera", "flip camera", "change camera", "कैमरा बदलो", "कैमरा स्विच")):
+            return ParsedIntent(VoiceIntent.SWITCH_CAMERA, cleaned, setting_action="toggle")
 
         # Explicit module-open phrasing (e.g., "open settings", "ocr kholo", or exact module name)
         matched_screen = self._match_module_screen(low)

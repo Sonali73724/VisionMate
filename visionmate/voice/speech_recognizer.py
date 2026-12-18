@@ -120,12 +120,39 @@ class SpeechRecognizerService:
     def _listen_android(self, timeout: float) -> str:
         """Invoke Android SpeechRecognizer intent via pyjnius when available."""
         try:
+            try:
+                from android.permissions import Permission, check_permission  # type: ignore
+
+                if not check_permission(Permission.RECORD_AUDIO):
+                    from kivy.clock import Clock  # type: ignore
+                    from visionmate.core.platform_utils import request_android_permissions
+
+                    Clock.schedule_once(lambda _dt: request_android_permissions(), 0)
+                    raise RuntimeError("Microphone permission required. Please allow microphone access.")
+            except RuntimeError:
+                raise
+            except Exception:
+                pass
+
             from android import activity  # type: ignore
             from jnius import autoclass  # type: ignore
 
             RecognizerIntent = autoclass("android.speech.RecognizerIntent")
             Intent = autoclass("android.content.Intent")
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            act = PythonActivity.mActivity
+            if act is None:
+                raise RuntimeError("Android activity unavailable")
+
+            intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, self.language)
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your VisionMate command")
+
+            if intent.resolveActivity(act.getPackageManager()) is None:
+                raise RuntimeError(
+                    "Google Speech Recognition app/service is not enabled on this phone. Please type a command or use quick buttons."
+                )
 
             done_event = threading.Event()
             captured: list[str] = []
@@ -147,11 +174,7 @@ class SpeechRecognizerService:
                     done_event.set()
 
             activity.bind(on_activity_result=_on_activity_result)
-            intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, self.language)
-            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your VisionMate command")
-            PythonActivity.mActivity.startActivityForResult(intent, req_code)
+            act.startActivityForResult(intent, req_code)
             if not done_event.wait(timeout=max(10.0, timeout + 5.0)):
                 try:
                     activity.unbind(on_activity_result=_on_activity_result)

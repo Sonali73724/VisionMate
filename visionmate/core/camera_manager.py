@@ -47,6 +47,7 @@ class CameraManager:
         self._starting = False
         self._paused = False
         self._lock = threading.Lock()
+        self._init_lock = threading.Lock()
         self._frame_event = threading.Event()
         self._latest_frame: Optional[np.ndarray] = None
         self._latest_timestamp: float = 0.0
@@ -89,6 +90,37 @@ class CameraManager:
             frame = cv2.flip(frame, 1)
         return frame
 
+    def get_camera_count(self) -> int:
+        """Return number of cameras available on the device (at least 1)."""
+        if is_android():
+            try:
+                from jnius import autoclass  # type: ignore
+
+                Camera = autoclass("android.hardware.Camera")
+                return max(1, int(Camera.getNumberOfCameras()))
+            except Exception:
+                return 2
+        return 2
+
+    def switch_camera(self, camera_index: int | None = None) -> int:
+        """Switch between Back (0) and Front (1) cameras safely without blocking UI."""
+        count = max(2, self.get_camera_count())
+        new_idx = (0 if self.camera_index != 0 else 1) if camera_index is None else int(camera_index) % count
+        if new_idx == self.camera_index and self._running:
+            return self.camera_index
+
+        was_running = self._running
+        was_paused = self._paused
+        self.stop()
+        with self._lock:
+            self._latest_frame = None
+            self._latest_timestamp = 0.0
+        self.camera_index = new_idx
+        self._error_message = ""
+        if was_running and not was_paused:
+            self.start_async()
+        return self.camera_index
+
     def start_async(self, on_ready: Optional[Callable[[bool], None]] = None) -> None:
         """Start camera capture on a background thread so the UI never freezes."""
         if self._running:
@@ -111,19 +143,15 @@ class CameraManager:
         threading.Thread(target=_worker, name="VisionMateCameraInit", daemon=True).start()
 
     def start(self) -> bool:
-        """Open camera device (Android Camera API or OpenCV) and start capture."""
-        with self._lock:
+        """Open camera device (Android CoreCamera or OpenCV) without holding frame lock during GL init."""
+        with self._init_lock:
             if self._running:
                 self._paused = False
                 return True
             self._error_message = ""
 
             if is_android():
-                ok = self._start_android_camera()
-                if ok:
-                    self._running = True
-                    self._paused = False
-                return ok
+                return self._start_android_camera()
 
             cap = self._open_capture(self.camera_index)
             if cap is None or not cap.isOpened():
@@ -134,10 +162,11 @@ class CameraManager:
                 logger.warning(self._error_message)
                 return False
 
-            self._cap = cap
-            self._running = True
-            self._paused = False
-            self._frame_event.clear()
+            with self._lock:
+                self._cap = cap
+                self._running = True
+                self._paused = False
+                self._frame_event.clear()
             self._thread = threading.Thread(
                 target=self._capture_loop,
                 name="VisionMateCameraThread",
@@ -187,21 +216,22 @@ class CameraManager:
                 _init_on_gl_thread(0.0)
             else:
                 Clock.schedule_once(_init_on_gl_thread, 0)
-                done.wait(timeout=4.0)
+                done.wait(timeout=6.0)
             if "cam" not in cam_holder:
                 err_detail = cam_holder.get("err", "timed out initializing Android camera")
                 self._error_message = f"Unable to start Android camera: {err_detail}"
                 logger.warning(self._error_message)
                 return False
 
-            self._android_cam = cam_holder["cam"]
+            with self._lock:
+                self._android_cam = cam_holder["cam"]
+                self._running = True
+                self._paused = False
+                self._frame_event.clear()
             pw, ph = cam_holder["res"]  # type: ignore[misc]
-            self._running = True
-            self._paused = False
-            self._frame_event.clear()
             self._thread = threading.Thread(
                 target=self._android_capture_loop,
-                args=(int(pw), int(ph)),
+                args=(int(pw), int(ph), int(self.camera_index)),
                 name="VisionMateAndroidCamThread",
                 daemon=True,
             )
@@ -212,7 +242,7 @@ class CameraManager:
             logger.debug("Android native camera unavailable (%s).", exc)
             return False
 
-    def _android_capture_loop(self, pw: int, ph: int) -> None:
+    def _android_capture_loop(self, pw: int, ph: int, cam_idx: int = 0) -> None:
         while self._running:
             if self._paused or self._android_cam is None:
                 time.sleep(0.05)
@@ -233,7 +263,12 @@ class CameraManager:
                     if nv21_raw.size >= expected:
                         nv21 = nv21_raw[:expected].reshape((ph + ph // 2, pw))
                         bgr = cv2.cvtColor(nv21, cv2.COLOR_YUV2BGR_NV21)
-                        bgr = cv2.rotate(bgr, cv2.ROTATE_90_CLOCKWISE)
+                        # Back camera (0) is 90 deg CW; Front camera (1) is 270 deg + mirrored
+                        if cam_idx == 1:
+                            bgr = cv2.rotate(bgr, cv2.ROTATE_90_COUNTERCLOCKWISE)
+                            bgr = cv2.flip(bgr, 1)
+                        else:
+                            bgr = cv2.rotate(bgr, cv2.ROTATE_90_CLOCKWISE)
                         oriented = self._orient_frame(bgr)
                         with self._lock:
                             self._latest_frame = oriented

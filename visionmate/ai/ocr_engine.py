@@ -26,12 +26,13 @@ class OCREngine:
         self._easyocr_reader = None
         self._easyocr_lock = threading.Lock()
         self._preloading = False
+        self._last_mlkit_error: str = ""
 
     def preload_async(self) -> None:
-        """Warm up EasyOCR in background when Tesseract binary is absent."""
-        if self._easyocr_reader is not None or self._preloading:
+        """Warm up EasyOCR in background on desktop when Tesseract binary is absent."""
+        if is_android() or self._easyocr_reader is not None or self._preloading:
             return
-        if shutil.which("tesseract") is not None and not is_android():
+        if shutil.which("tesseract") is not None:
             return
         self._preloading = True
 
@@ -104,7 +105,8 @@ class OCREngine:
                 res = self._run_android_mlkit(frame)
                 if res is not None:
                     return res
-                warnings.append("Android ML Kit OCR unavailable.")
+                detail = f": {self._last_mlkit_error}" if self._last_mlkit_error else "."
+                warnings.append(f"Android ML Kit OCR unavailable{detail}")
             elif engine == "tesseract":
                 processed = self.preprocess_image(frame) if preprocess else frame
                 res = self._run_tesseract(processed, frame)
@@ -132,42 +134,75 @@ class OCREngine:
         """Run Google ML Kit Text Recognition natively on Android via pyjnius."""
         if not is_android():
             return None
+        self._last_mlkit_error = ""
+        tmp_path = None
+        bitmap = None
         try:
+            import os
+            import tempfile
+            import time
             from jnius import autoclass  # type: ignore
 
-            ok, jpg = cv2.imencode(".jpg", frame)
-            if not ok:
+            # Upscale small frames so label text is crisp for ML Kit
+            img = frame
+            h, w = img.shape[:2]
+            if max(h, w) < 1000:
+                scale = 1000.0 / max(1, max(h, w))
+                img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+
+            fd, tmp_path = tempfile.mkstemp(prefix="vm_ocr_", suffix=".jpg")
+            os.close(fd)
+            if not cv2.imwrite(tmp_path, img, [int(cv2.IMWRITE_JPEG_QUALITY), 95]):
+                self._last_mlkit_error = "cv2.imwrite failed"
                 return None
 
             BitmapFactory = autoclass("android.graphics.BitmapFactory")
             InputImage = autoclass("com.google.mlkit.vision.common.InputImage")
             TextRecognition = autoclass("com.google.mlkit.vision.text.TextRecognition")
             TextRecognizerOptions = autoclass("com.google.mlkit.vision.text.latin.TextRecognizerOptions")
-            Tasks = autoclass("com.google.android.gms.tasks.Tasks")
 
-            import time
+            bitmap = BitmapFactory.decodeFile(tmp_path)
+            if bitmap is None:
+                self._last_mlkit_error = "BitmapFactory.decodeFile returned None"
+                return None
 
-            raw_bytes = jpg.tobytes()
-            bitmap = BitmapFactory.decodeByteArray(raw_bytes, 0, len(raw_bytes))
             image = InputImage.fromBitmap(bitmap, 0)
             recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
             task = recognizer.process(image)
             deadline = time.monotonic() + 8.0
             while not task.isComplete() and time.monotonic() < deadline:
                 time.sleep(0.03)
-            if not task.isComplete() or not task.isSuccessful():
+            if not task.isComplete():
+                self._last_mlkit_error = "ML Kit timed out"
                 return None
+            if not task.isSuccessful():
+                exc_obj = task.getException()
+                self._last_mlkit_error = str(exc_obj.getMessage() if exc_obj else "task failed")
+                return None
+
             result = task.getResult()
             cleaned = self._clean_text(str(result.getText() or ""))
             return OCRResult(
                 text=cleaned,
-                confidence=0.85 if cleaned else 0.0,
+                confidence=0.88 if cleaned else 0.0,
                 engine_used="mlkit",
                 line_count=len([ln for ln in cleaned.splitlines() if ln.strip()]),
             )
         except Exception as exc:
+            self._last_mlkit_error = str(exc)
             logger.debug("Android ML Kit OCR failed: %s", exc)
             return None
+        finally:
+            if bitmap is not None:
+                try:
+                    bitmap.recycle()
+                except Exception:
+                    pass
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except Exception:
+                    pass
 
     def _run_tesseract(self, processed: np.ndarray, raw_frame: np.ndarray) -> Optional[OCRResult]:
         try:

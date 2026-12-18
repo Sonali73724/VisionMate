@@ -29,6 +29,7 @@ class SettingsScreen(VisionMateBaseScreen):
         self._lang_lbl: MDLabel | None = None
         self._wake_lbl: MDLabel | None = None
         self._currency_lbl: MDLabel | None = None
+        self._cam_lens_lbl: MDLabel | None = None
         self._account_lbl: MDLabel | None = None
         self._diag_lbl: MDLabel | None = None
         self._diag_clock = None
@@ -45,14 +46,14 @@ class SettingsScreen(VisionMateBaseScreen):
         col = BoxLayout(orientation="vertical", spacing=dp(12), size_hint_y=None)
         col.bind(minimum_height=col.setter("height"))
 
-        # Speech Speed
+        # Diagnostics card (auto-sizing height so status never overlaps the button)
         diag_btn = make_button(
             text="Test Voice & Show Status",
             icon="volume-high",
             on_release=lambda *_: self._run_diagnostics(),
             bg_color=theme.ACCENT_CYAN,
             text_color=theme.TEXT_DARK,
-            height_dp=44,
+            height_dp=46,
         )
         self._diag_lbl = MDLabel(
             text="TTS: checking... | Camera: ready",
@@ -61,9 +62,23 @@ class SettingsScreen(VisionMateBaseScreen):
             font_style="Body",
             role="small",
             size_hint_y=None,
-            height=dp(44),
         )
-        col.add_widget(self._wrap_card([self._diag_lbl, diag_btn], height=108))
+        self._diag_lbl.bind(texture_size=lambda inst, val: setattr(inst, "height", max(dp(28), val[1] + dp(6))))
+        diag_card = MDCard(
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=theme.BG_SURFACE,
+            radius=theme.CARD_RADIUS,
+            padding=dp(12),
+            orientation="vertical",
+            spacing=dp(10),
+            size_hint_y=None,
+            height=dp(110),
+        )
+        diag_card.bind(minimum_height=diag_card.setter("height"))
+        diag_card.add_widget(self._diag_lbl)
+        diag_card.add_widget(diag_btn)
+        col.add_widget(diag_card)
 
         self._rate_lbl = MDLabel(
             text=f"Voice Speed: {s.speech_rate:.1f}x",
@@ -99,11 +114,13 @@ class SettingsScreen(VisionMateBaseScreen):
             size_hint_y=None,
             height=dp(28),
         )
+        lang_short_labels = {"en-US": "Eng (US)", "en-IN": "Eng (IN)", "hi-IN": "Hindi"}
         lang_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(48), spacing=dp(6))
         for label, code in SUPPORTED_LANGUAGES:
+            short_txt = lang_short_labels.get(code, label)
             lang_row.add_widget(
                 make_button(
-                    text=label,
+                    text=short_txt,
                     on_release=lambda _b, l=label, c=code: self._set_language(l, c),
                     bg_color=theme.BG_SURFACE_ALT,
                     text_color=theme.TEXT_PRIMARY,
@@ -116,7 +133,7 @@ class SettingsScreen(VisionMateBaseScreen):
 
         # Predefined Wake Word Selector (Enable / Disable Voice Assistant)
         self._wake_lbl = MDLabel(
-            text=f"Wake Word: '{s.wake_word.title()}' (Enable) • 'Stop' (Disable)",
+            text=f"Wake Word: '{s.wake_word.title()}' | 'Stop' to Disable",
             theme_text_color="Custom",
             text_color=theme.ACCENT_AMBER,
             bold=True,
@@ -188,6 +205,42 @@ class SettingsScreen(VisionMateBaseScreen):
                 )
             )
         col.add_widget(self._wrap_card([self._currency_lbl, cur_row], height=104))
+
+        # Camera Lens selector (Back vs Front)
+        self._cam_lens_lbl = MDLabel(
+            text=f"Camera Lens: {'Front (Selfie)' if s.camera_index == 1 else 'Back (Rear)'}",
+            theme_text_color="Custom",
+            text_color=theme.ACCENT_CYAN,
+            bold=True,
+            size_hint_y=None,
+            height=dp(28),
+        )
+        cam_lens_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(48), spacing=dp(8))
+        cam_lens_row.add_widget(
+            make_button(
+                text="Back Camera",
+                icon="camera-rear",
+                on_release=lambda *_: self._set_camera_lens(0),
+                bg_color=theme.BG_SURFACE_ALT,
+                text_color=theme.TEXT_PRIMARY,
+                height_dp=44,
+                font_size_sp=13,
+                size_hint_x=0.5,
+            )
+        )
+        cam_lens_row.add_widget(
+            make_button(
+                text="Front Camera",
+                icon="camera-front",
+                on_release=lambda *_: self._set_camera_lens(1),
+                bg_color=theme.BG_SURFACE_ALT,
+                text_color=theme.TEXT_PRIMARY,
+                height_dp=44,
+                font_size_sp=13,
+                size_hint_x=0.5,
+            )
+        )
+        col.add_widget(self._wrap_card([self._cam_lens_lbl, cam_lens_row], height=104))
 
         # Camera Angle / Rotation Selector
         self._rot_lbl = MDLabel(
@@ -333,6 +386,12 @@ class SettingsScreen(VisionMateBaseScreen):
         if self._currency_lbl:
             self._currency_lbl.text = f"Preferred Currency: {code}"
         self.coordinator.speak(f"Preferred currency set to {code}.")
+
+    def _set_camera_lens(self, index: int) -> None:
+        self.coordinator.haptics.vibrate(HapticPattern.TAP)
+        self.coordinator.switch_camera(index)
+        if self._cam_lens_lbl:
+            self._cam_lens_lbl.text = f"Camera Lens: {'Front (Selfie)' if index == 1 else 'Back (Rear)'}"
 
     def _set_rotation(self, deg: int) -> None:
         self.coordinator.haptics.vibrate(HapticPattern.TAP)

@@ -28,7 +28,7 @@ class OCRReadingScreen(VisionMateBaseScreen):
 
     def build_ui(self) -> None:
         root = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
-        root.add_widget(self.build_header("Document & Label Reader"))
+        root.add_widget(self.build_header("Document & Label Reader", show_cam_switch=True))
 
         self._cam_view = CameraFeedView(size_hint_y=0.34)
         root.add_widget(self._cam_view)
@@ -76,7 +76,7 @@ class OCRReadingScreen(VisionMateBaseScreen):
         text_card.add_widget(scroll)
         root.add_widget(text_card)
 
-        controls = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(52), spacing=dp(8))
+        controls = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(52), spacing=dp(6))
         controls.add_widget(
             make_button(
                 text="Pause",
@@ -84,7 +84,8 @@ class OCRReadingScreen(VisionMateBaseScreen):
                 on_release=lambda *_: self.coordinator.tts.pause(),
                 bg_color=theme.BG_SURFACE_ALT,
                 text_color=theme.TEXT_PRIMARY,
-                height_dp=50,
+                height_dp=48,
+                font_size_sp=12,
                 size_hint_x=0.33,
             )
         )
@@ -95,7 +96,8 @@ class OCRReadingScreen(VisionMateBaseScreen):
                 on_release=lambda *_: self.coordinator.tts.resume(),
                 bg_color=theme.ACCENT_CYAN,
                 text_color=theme.TEXT_DARK,
-                height_dp=50,
+                height_dp=48,
+                font_size_sp=12,
                 size_hint_x=0.33,
             )
         )
@@ -106,7 +108,8 @@ class OCRReadingScreen(VisionMateBaseScreen):
                 on_release=lambda *_: self.coordinator.tts.repeat_last(),
                 bg_color=theme.STATUS_SAFE,
                 text_color=theme.TEXT_DARK,
-                height_dp=50,
+                height_dp=48,
+                font_size_sp=12,
                 size_hint_x=0.34,
             )
         )

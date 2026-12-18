@@ -125,10 +125,17 @@ class EmergencyService:
                 Context = autoclass("android.content.Context")
                 LocationManager = autoclass("android.location.LocationManager")
                 lm = PythonActivity.mActivity.getSystemService(Context.LOCATION_SERVICE)
-                for provider in (LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER):
-                    loc = lm.getLastKnownLocation(provider)
-                    if loc is not None:
-                        return (round(float(loc.getLatitude()), 6), round(float(loc.getLongitude()), 6))
+                for provider in (
+                    LocationManager.GPS_PROVIDER,
+                    LocationManager.NETWORK_PROVIDER,
+                    LocationManager.PASSIVE_PROVIDER,
+                ):
+                    try:
+                        loc = lm.getLastKnownLocation(provider)
+                        if loc is not None:
+                            return (round(float(loc.getLatitude()), 6), round(float(loc.getLongitude()), 6))
+                    except Exception:
+                        continue
             except Exception as exc:
                 logger.debug("Android LocationManager lookup failed: %s", exc)
 
@@ -164,12 +171,19 @@ class EmergencyService:
         alert_body = f"VISIONMATE EMERGENCY SOS: I need immediate assistance. {loc_text}"
 
         notified: list[str] = []
+        opened_composer = False
         for contact in self._contacts:
             if self._send_sms(contact.phone, alert_body):
                 notified.append(f"{contact.name} ({contact.phone})")
 
+        if not notified and is_android():
+            phones = ";".join(c.phone for c in self._contacts if c.phone)
+            opened_composer = self._open_android_sms_composer(phones, alert_body)
+
         if notified:
             summary = f"SOS alert sent to {', '.join(notified)}."
+        elif opened_composer:
+            summary = "Opened SMS app with your SOS alert and location. Tap Send to alert your contacts."
         else:
             summary = (
                 "Prepared SOS alert for your contacts, but SMS sending requires an active mobile cellular network "
@@ -177,9 +191,9 @@ class EmergencyService:
             )
 
         result = SOSDispatchResult(
-            dispatched=bool(notified),
+            dispatched=bool(notified) or opened_composer,
             authorized=True,
-            recipients_notified=notified,
+            recipients_notified=notified if notified else ([c.name for c in self._contacts] if opened_composer else []),
             location=coords,
             message=summary,
         )
@@ -192,19 +206,59 @@ class EmergencyService:
 
         if is_android():
             try:
-                from plyer import sms  # type: ignore
+                from android.permissions import Permission, check_permission  # type: ignore
 
-                sms.send(recipient=phone, message=message)
-                return True
-            except Exception as exc:
-                logger.debug("Plyer SMS failed, trying Android SmsManager: %s", exc)
+                if not check_permission(Permission.SEND_SMS):
+                    logger.debug("SEND_SMS permission not granted; falling back to composer.")
+                    return False
+            except Exception:
+                pass
+
             try:
                 from jnius import autoclass  # type: ignore
 
+                PythonActivity = autoclass("org.kivy.android.PythonActivity")
+                BuildVersion = autoclass("android.os.Build$VERSION")
                 SmsManager = autoclass("android.telephony.SmsManager")
-                mgr = SmsManager.getDefault()
-                mgr.sendTextMessage(phone, None, message, None, None)
+                mgr = None
+                if BuildVersion.SDK_INT >= 31 and PythonActivity.mActivity is not None:
+                    try:
+                        mgr = PythonActivity.mActivity.getSystemService(SmsManager)
+                    except Exception:
+                        mgr = None
+                if mgr is None:
+                    mgr = SmsManager.getDefault()
+
+                if len(message) > 155:
+                    parts = mgr.divideMessage(message)
+                    mgr.sendMultipartTextMessage(phone, None, parts, None, None)
+                else:
+                    mgr.sendTextMessage(phone, None, message, None, None)
                 return True
             except Exception as exc:
                 logger.debug("Android SmsManager failed: %s", exc)
         return False
+
+    @staticmethod
+    def _open_android_sms_composer(phones: str, message: str) -> bool:
+        """Fallback: open pre-filled Android SMS composer when direct SmsManager is blocked."""
+        if not phones:
+            return False
+        try:
+            from urllib.parse import quote
+            from jnius import autoclass  # type: ignore
+
+            Intent = autoclass("android.content.Intent")
+            Uri = autoclass("android.net.Uri")
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            activity = PythonActivity.mActivity
+            if activity is None:
+                return False
+
+            intent = Intent(Intent.ACTION_SENDTO, Uri.parse(f"smsto:{phones}"))
+            intent.putExtra("sms_body", message)
+            activity.startActivity(intent)
+            return True
+        except Exception as exc:
+            logger.debug("Android SMS composer fallback failed: %s", exc)
+            return False

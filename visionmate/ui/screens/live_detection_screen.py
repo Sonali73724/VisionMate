@@ -32,7 +32,7 @@ class LiveDetectionScreen(VisionMateBaseScreen):
 
     def build_ui(self) -> None:
         root = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
-        root.add_widget(self.build_header("Live Object & Obstacle Scan"))
+        root.add_widget(self.build_header("Live Object & Obstacle", show_cam_switch=True))
 
         self._alert_card = MDCard(
             style="filled",

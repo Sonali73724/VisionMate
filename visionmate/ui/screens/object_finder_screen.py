@@ -32,7 +32,7 @@ class ObjectFinderScreen(VisionMateBaseScreen):
 
     def build_ui(self) -> None:
         root = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
-        root.add_widget(self.build_header("Find Specific Object"))
+        root.add_widget(self.build_header("Find Specific Object", show_cam_switch=True))
 
         input_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(56), spacing=dp(8))
         self._target_input = MDTextField(

@@ -30,7 +30,7 @@ class NavigationScreen(VisionMateBaseScreen):
 
     def build_ui(self) -> None:
         root = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
-        root.add_widget(self.build_header("Smart Navigation Assistance"))
+        root.add_widget(self.build_header("Smart Navigation", show_cam_switch=True))
 
         disclaimer_card = MDCard(
             style="filled",

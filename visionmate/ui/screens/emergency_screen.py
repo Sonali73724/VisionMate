@@ -33,6 +33,10 @@ class EmergencyScreen(VisionMateBaseScreen):
         root = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
         root.add_widget(self.build_header("Emergency Assistance"))
 
+        scroll = ScrollView(do_scroll_x=False)
+        col = BoxLayout(orientation="vertical", spacing=dp(12), size_hint_y=None)
+        col.bind(minimum_height=col.setter("height"))
+
         sos_card = MDCard(
             style="filled",
             theme_bg_color="Custom",
@@ -42,16 +46,17 @@ class EmergencyScreen(VisionMateBaseScreen):
             orientation="vertical",
             spacing=dp(10),
             size_hint_y=None,
-            height=dp(215),
+            height=dp(200),
         )
+        sos_card.bind(minimum_height=sos_card.setter("height"))
         self._status_lbl = MDLabel(
             text="Tap Request SOS below. You will be asked to confirm before sharing your location.",
             theme_text_color="Custom",
             text_color=theme.TEXT_PRIMARY,
             bold=True,
             size_hint_y=None,
-            height=dp(58),
         )
+        self._status_lbl.bind(texture_size=lambda inst, val: setattr(inst, "height", max(dp(44), val[1] + dp(8))))
         sos_card.add_widget(self._status_lbl)
 
         sos_card.add_widget(
@@ -61,20 +66,21 @@ class EmergencyScreen(VisionMateBaseScreen):
                 on_release=lambda *_: self._request_sos(),
                 bg_color=theme.STATUS_DANGER,
                 text_color=theme.TEXT_PRIMARY,
-                height_dp=60,
+                height_dp=56,
             )
         )
 
-        self._confirm_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(54), spacing=dp(10))
+        self._confirm_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(52), spacing=dp(8))
         self._confirm_row.add_widget(
             make_button(
-                text="Confirm Send SOS",
+                text="Confirm SOS",
                 icon="check-bold",
                 on_release=lambda *_: self._confirm_sos(),
                 bg_color=theme.ACCENT_AMBER,
                 text_color=theme.TEXT_DARK,
-                height_dp=50,
-                size_hint_x=0.55,
+                height_dp=48,
+                font_size_sp=13,
+                size_hint_x=0.58,
             )
         )
         self._confirm_row.add_widget(
@@ -84,12 +90,13 @@ class EmergencyScreen(VisionMateBaseScreen):
                 on_release=lambda *_: self._cancel_sos(),
                 bg_color=theme.BG_SURFACE_ALT,
                 text_color=theme.TEXT_PRIMARY,
-                height_dp=50,
-                size_hint_x=0.45,
+                height_dp=48,
+                font_size_sp=13,
+                size_hint_x=0.42,
             )
         )
         sos_card.add_widget(self._confirm_row)
-        root.add_widget(sos_card)
+        col.add_widget(sos_card)
 
         # Add Trusted Contact Form
         form = MDCard(
@@ -99,9 +106,9 @@ class EmergencyScreen(VisionMateBaseScreen):
             radius=theme.CARD_RADIUS,
             padding=dp(12),
             orientation="vertical",
-            spacing=dp(8),
+            spacing=dp(10),
             size_hint_y=None,
-            height=dp(190),
+            height=dp(215),
         )
         form.add_widget(
             MDLabel(
@@ -110,7 +117,7 @@ class EmergencyScreen(VisionMateBaseScreen):
                 text_color=theme.ACCENT_CYAN,
                 bold=True,
                 size_hint_y=None,
-                height=dp(26),
+                height=dp(28),
             )
         )
         self._name_input = MDTextField(MDTextFieldHintText(text="Contact Name"), mode="outlined")
@@ -124,10 +131,10 @@ class EmergencyScreen(VisionMateBaseScreen):
                 on_release=lambda *_: self._add_contact(),
                 bg_color=theme.ACCENT_CYAN,
                 text_color=theme.TEXT_DARK,
-                height_dp=46,
+                height_dp=48,
             )
         )
-        root.add_widget(form)
+        col.add_widget(form)
 
         # Contacts List
         list_card = MDCard(
@@ -136,18 +143,23 @@ class EmergencyScreen(VisionMateBaseScreen):
             md_bg_color=theme.BG_SURFACE,
             radius=theme.CARD_RADIUS,
             padding=dp(12),
+            orientation="vertical",
+            size_hint_y=None,
+            height=dp(100),
         )
-        scroll = ScrollView()
+        list_card.bind(minimum_height=list_card.setter("height"))
         self._contacts_lbl = MDLabel(
             text="No trusted contacts added yet.",
             theme_text_color="Custom",
             text_color=theme.TEXT_SECONDARY,
             size_hint_y=None,
         )
-        self._contacts_lbl.bind(texture_size=lambda inst, val: setattr(inst, "height", max(dp(60), val[1])))
-        scroll.add_widget(self._contacts_lbl)
-        list_card.add_widget(scroll)
-        root.add_widget(list_card)
+        self._contacts_lbl.bind(texture_size=lambda inst, val: setattr(inst, "height", max(dp(60), val[1] + dp(8))))
+        list_card.add_widget(self._contacts_lbl)
+        col.add_widget(list_card)
+
+        scroll.add_widget(col)
+        root.add_widget(scroll)
         self.add_widget(root)
 
     def on_enter(self, *_args) -> None:

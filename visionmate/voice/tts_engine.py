@@ -506,7 +506,7 @@ class TTSEngine:
 
             TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
             Locale = autoclass("java.util.Locale")
-            Bundle = autoclass("android.os.Bundle")
+            HashMap = autoclass("java.util.HashMap")
 
             # Use Media audio stream so normal phone media volume controls speech (not TalkBack stream)
             try:
@@ -533,20 +533,27 @@ class TTSEngine:
                 if lang_res < 0:
                     self._android_tts.setLanguage(Locale.US)
 
-            params = Bundle()
-            params.putFloat("volume", float(self.volume))
-            params.putInt("streamType", 3)  # AudioManager.STREAM_MUSIC
             self._android_tts.setSpeechRate(float(self.rate))
-            queue_mode = TextToSpeech.QUEUE_FLUSH if self._interrupt_flag.is_set() else TextToSpeech.QUEUE_ADD
-            utt_id = f"vm_utt_{int(time.monotonic() * 1000)}"
+            queue_mode = int(TextToSpeech.QUEUE_FLUSH if self._interrupt_flag.is_set() else TextToSpeech.QUEUE_ADD)
+            speak_text = str(text)
 
-            # Retry briefly if TTS engine service is still finishing async bind
-            rc = int(self._android_tts.speak(text, queue_mode, params, utt_id))
+            # Use 3-arg (String, int, HashMap) signature which resolves cleanly in pyjnius
+            hmap = HashMap()
+            hmap.put("volume", str(round(float(self.volume), 2)))
+            hmap.put("streamType", "3")  # AudioManager.STREAM_MUSIC
+
+            def _try_speak(tts_obj) -> int:
+                try:
+                    return int(tts_obj.speak(speak_text, queue_mode, hmap))
+                except Exception:
+                    return int(tts_obj.speak(speak_text, queue_mode, None))
+
+            rc = _try_speak(self._android_tts)
             retries = 0
             while rc == -1 and retries < 25 and self._running and not self._interrupt_flag.is_set():
                 time.sleep(0.1)
                 retries += 1
-                rc = int(self._android_tts.speak(text, queue_mode, params, utt_id))
+                rc = _try_speak(self._android_tts)
 
             if rc == -1:
                 # Re-try explicitly with Google TTS engine if default failed to bind
@@ -554,20 +561,17 @@ class TTSEngine:
                     PythonActivity = autoclass("org.kivy.android.PythonActivity")
                     if PythonActivity.mActivity is not None:
                         self._android_tts = TextToSpeech(PythonActivity.mActivity, None, "com.google.android.tts")
-                        time.sleep(0.4)
+                        time.sleep(0.5)
                         self._android_tts.setLanguage(target_locale)
-                        rc = int(self._android_tts.speak(text, queue_mode, None))
+                        rc = _try_speak(self._android_tts)
                 except Exception:
                     pass
-            if rc == -1:
-                # Try legacy 3-arg speak or plyer fallback
-                rc = int(self._android_tts.speak(text, queue_mode, None))
             if rc == -1:
                 self.android_tts_status = f"speak-err(rc={rc})"
                 try:
                     from plyer import tts as plyer_tts  # type: ignore
 
-                    plyer_tts.speak(text)
+                    plyer_tts.speak(speak_text)
                     self.android_tts_status = "plyer-fallback"
                 except Exception:
                     pass
