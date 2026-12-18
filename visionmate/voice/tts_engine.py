@@ -76,6 +76,7 @@ class TTSEngine:
         self._android_tts_init_ok = False
         self._android_init_listener = None
         self._android_init_runnable = None
+        self.android_tts_status: str = "not-initialized"
         self._sapi_voice = None
         self._mci_alias: str | None = None
         self._mp3_cache: dict[tuple[str, str], str] = {}
@@ -473,6 +474,7 @@ class TTSEngine:
             TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
             activity = PythonActivity.mActivity
             if activity is None:
+                self.android_tts_status = "no-activity"
                 logger.warning("Android activity is None during TTS init.")
                 return
 
@@ -485,6 +487,7 @@ class TTSEngine:
                 @java_method("(I)V")
                 def onInit(self, status):
                     engine_ref._android_tts_init_ok = (int(status) == 0)
+                    engine_ref.android_tts_status = f"onInit={status}"
                     engine_ref._android_tts_ready.set()
 
             class _TTSCreateRunnable(PythonJavaClass):
@@ -496,6 +499,7 @@ class TTSEngine:
                     try:
                         engine_ref._android_tts = TextToSpeech(activity, engine_ref._android_init_listener)
                     except Exception as exc:
+                        engine_ref.android_tts_status = f"create-err:{exc}"
                         logger.warning("Android TTS UI-thread create failed: %s", exc)
                         engine_ref._android_tts_ready.set()
 
@@ -504,8 +508,14 @@ class TTSEngine:
             self._android_init_listener = _TTSInitListener()
             self._android_init_runnable = _TTSCreateRunnable()
             activity.runOnUiThread(self._android_init_runnable)
-            self._android_tts_ready.wait(timeout=4.0)
+            if not self._android_tts_ready.wait(timeout=2.5) or self._android_tts is None:
+                try:
+                    self._android_tts = TextToSpeech(activity, None)
+                    self.android_tts_status = "direct-init"
+                except Exception as exc:
+                    self.android_tts_status = f"direct-err:{exc}"
         except Exception as exc:
+            self.android_tts_status = f"init-exc:{exc}"
             logger.debug("Android TTS init failed: %s", exc)
             self._android_tts = None
 
@@ -516,23 +526,26 @@ class TTSEngine:
             if self._android_tts is None:
                 self._init_android_tts()
             if self._android_tts is None:
-                return
-            if not self._android_tts_ready.is_set():
-                self._android_tts_ready.wait(timeout=3.0)
-            if not self._android_tts_init_ok:
-                logger.warning("Android TTS engine not ready (init failed or missing <queries>).")
+                try:
+                    from plyer import tts as plyer_tts  # type: ignore
+
+                    plyer_tts.speak(text)
+                    self.android_tts_status = "plyer-fallback"
+                except Exception as pexc:
+                    self.android_tts_status = f"unavailable:{pexc}"
                 return
 
             TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
             Locale = autoclass("java.util.Locale")
             Bundle = autoclass("android.os.Bundle")
-            AudioAttributesBuilder = autoclass("android.media.AudioAttributes$Builder")
-            AudioAttributes = autoclass("android.media.AudioAttributes")
 
+            # Use Media audio stream so normal phone media volume controls speech (not TalkBack stream)
             try:
+                AudioAttributesBuilder = autoclass("android.media.AudioAttributes$Builder")
+                AudioAttributes = autoclass("android.media.AudioAttributes")
                 attrs = (
                     AudioAttributesBuilder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
                 )
@@ -553,9 +566,34 @@ class TTSEngine:
 
             params = Bundle()
             params.putFloat("volume", float(self.volume))
+            params.putInt("streamType", 3)  # AudioManager.STREAM_MUSIC
             self._android_tts.setSpeechRate(float(self.rate))
             queue_mode = TextToSpeech.QUEUE_FLUSH if self._interrupt_flag.is_set() else TextToSpeech.QUEUE_ADD
-            self._android_tts.speak(text, queue_mode, params, f"vm_utt_{int(time.monotonic() * 1000)}")
+            utt_id = f"vm_utt_{int(time.monotonic() * 1000)}"
+
+            # Retry briefly if TTS engine service is still finishing async bind
+            rc = int(self._android_tts.speak(text, queue_mode, params, utt_id))
+            retries = 0
+            while rc == -1 and retries < 25 and self._running and not self._interrupt_flag.is_set():
+                time.sleep(0.1)
+                retries += 1
+                rc = int(self._android_tts.speak(text, queue_mode, params, utt_id))
+
+            if rc == -1:
+                # Try legacy 3-arg speak or plyer fallback
+                rc = int(self._android_tts.speak(text, queue_mode, None))
+            if rc == -1:
+                self.android_tts_status = f"speak-err(rc={rc})"
+                try:
+                    from plyer import tts as plyer_tts  # type: ignore
+
+                    plyer_tts.speak(text)
+                    self.android_tts_status = "plyer-fallback"
+                except Exception:
+                    pass
+                return
+
+            self.android_tts_status = "OK"
 
             # Brief wait for Android TTS service to transition into isSpeaking()
             start_wait = time.monotonic()
@@ -577,6 +615,7 @@ class TTSEngine:
                     break
                 time.sleep(0.05)
         except Exception as exc:
+            self.android_tts_status = f"speak-exc:{exc}"
             logger.debug("Android TTS speak failed: %s", exc)
 
     def _stop_hardware_audio(self) -> None:

@@ -29,6 +29,7 @@ class SettingsScreen(VisionMateBaseScreen):
         self._wake_lbl: MDLabel | None = None
         self._currency_lbl: MDLabel | None = None
         self._account_lbl: MDLabel | None = None
+        self._diag_lbl: MDLabel | None = None
         self._rate_slider: MDSlider | None = None
         self._vol_slider: MDSlider | None = None
         self._switches: dict[str, MDSwitch] = {}
@@ -43,6 +44,25 @@ class SettingsScreen(VisionMateBaseScreen):
         col.bind(minimum_height=col.setter("height"))
 
         # Speech Speed
+        diag_btn = make_button(
+            text="Test Voice & Show Status",
+            icon="volume-high",
+            on_release=lambda *_: self._run_diagnostics(),
+            bg_color=theme.ACCENT_CYAN,
+            text_color=theme.TEXT_DARK,
+            height_dp=44,
+        )
+        self._diag_lbl = MDLabel(
+            text="TTS: checking... | Camera: ready",
+            theme_text_color="Custom",
+            text_color=theme.TEXT_SECONDARY,
+            font_style="Body",
+            role="small",
+            size_hint_y=None,
+            height=dp(44),
+        )
+        col.add_widget(self._wrap_card([self._diag_lbl, diag_btn], height=108))
+
         self._rate_lbl = MDLabel(
             text=f"Voice Speed: {s.speech_rate:.1f}x",
             theme_text_color="Custom",
@@ -339,6 +359,27 @@ class SettingsScreen(VisionMateBaseScreen):
         if self._currency_lbl:
             self._currency_lbl.text = f"Preferred Currency: {s.preferred_currency}"
         self.coordinator.speak("Settings reset to defaults.", SpeechPriority.HIGH, True)
+
+    def _run_diagnostics(self) -> None:
+        self.coordinator.haptics.vibrate(HapticPattern.TAP)
+        self.coordinator.speak(
+            "VisionMate voice test. Speech output is working.",
+            priority=SpeechPriority.HIGH,
+            interrupt=True,
+        )
+        tts_st = getattr(self.coordinator.tts, "android_tts_status", "desktop")
+        cam_err = self.coordinator.camera.error_message or "OK"
+        log_tail = ""
+        try:
+            log_file = self.coordinator.data_dir / "visionmate_runtime.log"
+            if log_file.exists():
+                lines = [ln.strip() for ln in log_file.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip()]
+                if lines:
+                    log_tail = f" | Log: {lines[-1][:60]}"
+        except Exception:
+            pass
+        if self._diag_lbl:
+            self._diag_lbl.text = f"TTS: {tts_st} | Cam: {cam_err}{log_tail}"
 
     def _logout(self) -> None:
         self.coordinator.haptics.vibrate(HapticPattern.TAP)

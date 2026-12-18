@@ -129,7 +129,10 @@ class AccessibleCard(MDCard):
     def on_release(self, *args) -> None:
         super().on_release(*args)
         if self._on_activate:
-            self._on_activate()
+            from kivy.clock import Clock
+
+            cb = self._on_activate
+            Clock.schedule_once(lambda _dt: cb(), 0)
 
 
 class CameraFeedView(Image):

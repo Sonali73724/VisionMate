@@ -6,7 +6,7 @@ import threading
 
 from kivy.clock import Clock
 from kivy.core.window import Window
-from kivy.uix.screenmanager import ScreenManager, SlideTransition
+from kivy.uix.screenmanager import NoTransition, ScreenManager
 from kivymd.app import MDApp
 
 from visionmate.config.constants import APP_NAME
@@ -57,7 +57,7 @@ class VisionMateApp(MDApp):
             lambda _dt: self.navigate_to(scr)
         )
 
-        self.sm = ScreenManager(transition=SlideTransition(duration=0.22))
+        self.sm = ScreenManager(transition=NoTransition())
         screens = (
             SplashScreen(self.coordinator, self, name="splash"),
             OnboardingScreen(self.coordinator, self, name="onboarding"),
