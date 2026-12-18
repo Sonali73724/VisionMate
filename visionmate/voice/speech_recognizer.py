@@ -120,8 +120,8 @@ class SpeechRecognizerService:
     def _listen_android(self, timeout: float) -> str:
         """Invoke Android SpeechRecognizer intent via pyjnius when available."""
         try:
-            from jnius import autoclass  # type: ignore
             from android import activity  # type: ignore
+            from jnius import autoclass  # type: ignore
 
             RecognizerIntent = autoclass("android.speech.RecognizerIntent")
             Intent = autoclass("android.content.Intent")
@@ -140,6 +140,10 @@ class SpeechRecognizerService:
                         if matches and matches.size() > 0:
                             captured.append(str(matches.get(0)))
                 finally:
+                    try:
+                        activity.unbind(on_activity_result=_on_activity_result)
+                    except Exception:
+                        pass
                     done_event.set()
 
             activity.bind(on_activity_result=_on_activity_result)
@@ -148,7 +152,11 @@ class SpeechRecognizerService:
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, self.language)
             intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your VisionMate command")
             PythonActivity.mActivity.startActivityForResult(intent, req_code)
-            done_event.wait(timeout=max(8.0, timeout + 4.0))
+            if not done_event.wait(timeout=max(10.0, timeout + 5.0)):
+                try:
+                    activity.unbind(on_activity_result=_on_activity_result)
+                except Exception:
+                    pass
             return captured[0] if captured else ""
         except Exception as exc:
             raise RuntimeError(f"Android speech recognition failed: {exc}") from exc

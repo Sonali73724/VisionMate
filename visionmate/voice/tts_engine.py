@@ -72,6 +72,10 @@ class TTSEngine:
         self.spoken_history: list[str] = []
 
         self._android_tts = None
+        self._android_tts_ready = threading.Event()
+        self._android_tts_init_ok = False
+        self._android_init_listener = None
+        self._android_init_runnable = None
         self._sapi_voice = None
         self._mci_alias: str | None = None
         self._mp3_cache: dict[tuple[str, str], str] = {}
@@ -463,14 +467,44 @@ class TTSEngine:
 
     def _init_android_tts(self) -> None:
         try:
-            from jnius import autoclass  # type: ignore
+            from jnius import PythonJavaClass, autoclass, java_method  # type: ignore
 
-            Looper = autoclass("android.os.Looper")
-            if Looper.myLooper() is None:
-                Looper.prepare()
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
             TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-            self._android_tts = TextToSpeech(PythonActivity.mActivity, None)
+            activity = PythonActivity.mActivity
+            if activity is None:
+                logger.warning("Android activity is None during TTS init.")
+                return
+
+            engine_ref = self
+
+            class _TTSInitListener(PythonJavaClass):
+                __javainterfaces__ = ["android/speech/tts/TextToSpeech$OnInitListener"]
+                __javacontext__ = "app"
+
+                @java_method("(I)V")
+                def onInit(self, status):
+                    engine_ref._android_tts_init_ok = (int(status) == 0)
+                    engine_ref._android_tts_ready.set()
+
+            class _TTSCreateRunnable(PythonJavaClass):
+                __javainterfaces__ = ["java/lang/Runnable"]
+                __javacontext__ = "app"
+
+                @java_method("()V")
+                def run(self):
+                    try:
+                        engine_ref._android_tts = TextToSpeech(activity, engine_ref._android_init_listener)
+                    except Exception as exc:
+                        logger.warning("Android TTS UI-thread create failed: %s", exc)
+                        engine_ref._android_tts_ready.set()
+
+            self._android_tts_ready.clear()
+            self._android_tts_init_ok = False
+            self._android_init_listener = _TTSInitListener()
+            self._android_init_runnable = _TTSCreateRunnable()
+            activity.runOnUiThread(self._android_init_runnable)
+            self._android_tts_ready.wait(timeout=4.0)
         except Exception as exc:
             logger.debug("Android TTS init failed: %s", exc)
             self._android_tts = None
@@ -479,14 +513,69 @@ class TTSEngine:
         try:
             from jnius import autoclass  # type: ignore
 
+            if self._android_tts is None:
+                self._init_android_tts()
+            if self._android_tts is None:
+                return
+            if not self._android_tts_ready.is_set():
+                self._android_tts_ready.wait(timeout=3.0)
+            if not self._android_tts_init_ok:
+                logger.warning("Android TTS engine not ready (init failed or missing <queries>).")
+                return
+
             TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
             Locale = autoclass("java.util.Locale")
             Bundle = autoclass("android.os.Bundle")
-            self._android_tts.setLanguage(Locale.forLanguageTag(self.language))
+            AudioAttributesBuilder = autoclass("android.media.AudioAttributes$Builder")
+            AudioAttributes = autoclass("android.media.AudioAttributes")
+
+            try:
+                attrs = (
+                    AudioAttributesBuilder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                )
+                self._android_tts.setAudioAttributes(attrs)
+            except Exception:
+                pass
+
+            parts = (self.language or "en-US").replace("_", "-").split("-")
+            lang_code = parts[0].lower()
+            country = parts[1].upper() if len(parts) > 1 else ("IN" if lang_code == "hi" else "US")
+            target_locale = Locale(lang_code, country)
+            lang_res = int(self._android_tts.setLanguage(target_locale))
+            if lang_res < 0:
+                if lang_code == "hi":
+                    lang_res = int(self._android_tts.setLanguage(Locale("hi")))
+                if lang_res < 0:
+                    self._android_tts.setLanguage(Locale.US)
+
             params = Bundle()
             params.putFloat("volume", float(self.volume))
             self._android_tts.setSpeechRate(float(self.rate))
-            self._android_tts.speak(text, TextToSpeech.QUEUE_ADD, params, "vm_utt")
+            queue_mode = TextToSpeech.QUEUE_FLUSH if self._interrupt_flag.is_set() else TextToSpeech.QUEUE_ADD
+            self._android_tts.speak(text, queue_mode, params, f"vm_utt_{int(time.monotonic() * 1000)}")
+
+            # Brief wait for Android TTS service to transition into isSpeaking()
+            start_wait = time.monotonic()
+            while (time.monotonic() - start_wait) < 0.35:
+                if self._interrupt_flag.is_set() or not self._running:
+                    return
+                if self._android_tts.isSpeaking():
+                    break
+                time.sleep(0.03)
+
+            speak_deadline = time.monotonic() + 25.0
+            while (
+                self._running
+                and not self._interrupt_flag.is_set()
+                and not self._paused
+                and time.monotonic() < speak_deadline
+            ):
+                if not self._android_tts.isSpeaking():
+                    break
+                time.sleep(0.05)
         except Exception as exc:
             logger.debug("Android TTS speak failed: %s", exc)
 

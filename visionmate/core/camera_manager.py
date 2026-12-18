@@ -41,6 +41,7 @@ class CameraManager:
         self._android_cam = None
         self._android_preview_cb = None
         self._android_surface_tex = None
+        self._android_gl_tex_id: Optional[int] = None
         self._thread: Optional[threading.Thread] = None
         self._running = False
         self._starting = False
@@ -117,10 +118,12 @@ class CameraManager:
                 return True
             self._error_message = ""
 
-            if is_android() and self._start_android_camera():
-                self._running = True
-                self._paused = False
-                return True
+            if is_android():
+                ok = self._start_android_camera()
+                if ok:
+                    self._running = True
+                    self._paused = False
+                return ok
 
             cap = self._open_capture(self.camera_index)
             if cap is None or not cap.isOpened():
@@ -143,9 +146,46 @@ class CameraManager:
             self._thread.start()
             return True
 
+    @staticmethod
+    def _alloc_android_gl_texture() -> int:
+        """Allocate a dedicated unused OpenGL texture ID on Kivy's main GL thread."""
+        tex_holder = [0]
+        done = threading.Event()
+        try:
+            from kivy.clock import Clock  # type: ignore
+            from kivy.graphics.opengl import glGenTextures  # type: ignore
+
+            def _alloc(_dt: float) -> None:
+                try:
+                    ids = glGenTextures(1)
+                    if ids:
+                        tex_holder[0] = int(ids[0])
+                except Exception:
+                    pass
+                finally:
+                    done.set()
+
+            Clock.schedule_once(_alloc, 0)
+            done.wait(timeout=1.5)
+        except Exception:
+            pass
+        return tex_holder[0] if tex_holder[0] > 0 else 99999
+
     def _start_android_camera(self) -> bool:
         """Open Android hardware.Camera with NV21 PreviewCallback via pyjnius."""
         try:
+            try:
+                from android.permissions import Permission, check_permission  # type: ignore
+
+                if not check_permission(Permission.CAMERA):
+                    from visionmate.core.platform_utils import request_android_permissions
+
+                    self._error_message = "Camera permission is required. Please allow camera access."
+                    request_android_permissions()
+                    return False
+            except Exception:
+                pass
+
             from jnius import PythonJavaClass, autoclass, java_method  # type: ignore
 
             Camera = autoclass("android.hardware.Camera")
@@ -172,7 +212,14 @@ class CameraManager:
                     if not manager_ref._running or manager_ref._paused or data is None:
                         return
                     try:
-                        nv21 = np.frombuffer(bytes(data), dtype=np.uint8).reshape((ph * 3 // 2, pw))
+                        # Java byte[] is signed int8 (-128..127); reinterpret bits safely as uint8
+                        if isinstance(data, (bytes, bytearray, memoryview)):
+                            nv21_raw = np.frombuffer(data, dtype=np.uint8)
+                        elif hasattr(data, "tolist"):
+                            nv21_raw = np.array(data.tolist(), dtype=np.int8).view(np.uint8)
+                        else:
+                            nv21_raw = np.asarray(data, dtype=np.int8).view(np.uint8)
+                        nv21 = nv21_raw.reshape((ph * 3 // 2, pw))
                         bgr = cv2.cvtColor(nv21, cv2.COLOR_YUV2BGR_NV21)
                         # Portrait Android rear camera frames are naturally 90° clockwise rotated
                         bgr = cv2.rotate(bgr, cv2.ROTATE_90_CLOCKWISE)
@@ -182,10 +229,11 @@ class CameraManager:
                             manager_ref._latest_timestamp = time.time()
                             manager_ref._frame_count += 1
                             manager_ref._frame_event.set()
-                    except Exception:
-                        pass
+                    except Exception as frame_exc:
+                        logger.debug("Android onPreviewFrame error: %s", frame_exc)
 
-            surface_tex = SurfaceTexture(10)
+            tex_id = self._alloc_android_gl_texture()
+            surface_tex = SurfaceTexture(int(tex_id))
             cb = _PreviewCallback()
             cam.setPreviewTexture(surface_tex)
             cam.setPreviewCallback(cb)
@@ -194,9 +242,11 @@ class CameraManager:
             self._android_cam = cam
             self._android_surface_tex = surface_tex
             self._android_preview_cb = cb
+            self._android_gl_tex_id = tex_id
             return True
         except Exception as exc:
-            logger.debug("Android native camera unavailable (%s); trying OpenCV.", exc)
+            self._error_message = f"Unable to start Android camera: {exc}"
+            logger.debug("Android native camera unavailable (%s).", exc)
             return False
 
     def _open_capture(self, index: int) -> Optional[cv2.VideoCapture]:
@@ -263,6 +313,7 @@ class CameraManager:
                 self._android_cam = None
                 self._android_preview_cb = None
                 self._android_surface_tex = None
+                self._android_gl_tex_id = None
             if self._cap is not None:
                 try:
                     self._cap.release()

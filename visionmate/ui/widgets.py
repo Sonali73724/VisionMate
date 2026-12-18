@@ -79,7 +79,7 @@ class AccessibleCard(MDCard):
             padding=dp(14),
             spacing=dp(10),
             orientation="vertical",
-            ripple_behavior=True,
+            ripple_behavior=False,
             size_hint_y=None,
             height=dp(122),
             **kwargs,
@@ -151,7 +151,7 @@ class CameraFeedView(Image):
             return
         rgb = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB)
         # Kivy Texture origin is bottom-left (uvpos=(0,0)), so flip vertically for OpenCV top-left buffers
-        flipped = cv2.flip(rgb, 0)
+        flipped = np.ascontiguousarray(cv2.flip(rgb, 0))
         h, w = flipped.shape[:2]
         if self.texture is None or self.texture.size != (w, h):
             self.texture = Texture.create(size=(w, h), colorfmt="rgb")

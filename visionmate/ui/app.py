@@ -90,6 +90,20 @@ class VisionMateApp(MDApp):
             if self.coordinator.settings_mgr.settings.wake_word_enabled:
                 Clock.schedule_once(lambda _dt: self.coordinator.wake_word.start(), 0.4)
 
+    def on_pause(self) -> bool:
+        self.coordinator.camera.pause()
+        return True
+
+    def on_resume(self) -> None:
+        if self.sm is not None and self.sm.current in (
+            "live_detection",
+            "ocr",
+            "object_finder",
+            "navigation",
+            "currency",
+        ):
+            self.coordinator.camera.resume()
+
     def _on_stop_word_detected(self) -> None:
         self._voice_session_active = False
         self.coordinator.wake_word.set_active_mode(False)
