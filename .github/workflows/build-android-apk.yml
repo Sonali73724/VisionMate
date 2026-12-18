@@ -69,8 +69,11 @@ jobs:
           path: |
             .buildozer/android/platform/build-arm64-v8a/packages
             .buildozer/android/platform/build-arm64-v8a/build/other_builds
-          key: buildozer-arm64-ndk28-v5-${{ hashFiles('buildozer.spec', 'p4a-recipes/**') }}
+            .buildozer/android/platform/build-arm64-v8a/build/python-installs
+            .buildozer/android/platform/build-arm64-v8a/build/libs_collections
+          key: buildozer-arm64-ndk28-v6-${{ hashFiles('buildozer.spec', 'p4a-recipes/**') }}
           restore-keys: |
+            buildozer-arm64-ndk28-v6-
             buildozer-arm64-ndk28-v5-
             buildozer-arm64-ndk28-v4-
 
@@ -110,8 +113,10 @@ jobs:
       - name: Build Debug APK
         run: |
           rm -rf .buildozer/android/platform/build-arm64-v8a/dists
-          rm -rf .buildozer/android/platform/build-arm64-v8a/build/other_builds/materialyoucolor*
-          rm -rf .buildozer/android/platform/build-arm64-v8a/packages/materialyoucolor
+          if [ -z "$(find .buildozer/android/platform/build-arm64-v8a/build/python-installs -name 'cv2*.so' 2>/dev/null)" ]; then
+            echo "cv2*.so missing in python-installs; forcing OpenCV python binding install..."
+            find .buildozer/android/platform/build-arm64-v8a/build/other_builds -name 'libopencv_core.so' -delete || true
+          fi
           buildozer android debug </dev/null || {
             echo "=== GRADLE DIAGNOSTIC ==="
             if [ -x .buildozer/android/platform/build-arm64-v8a/dists/visionmate/gradlew ]; then
@@ -121,6 +126,10 @@ jobs:
             fi
             exit 1
           }
+          echo "=== VERIFYING BUNDLED cv2 & materialyoucolor ==="
+          find .buildozer/android/platform/build-arm64-v8a/build/python-installs -maxdepth 4 \( -name "cv2*.so" -o -name "color_spec.py" \)
+          test -n "$(find .buildozer/android/platform/build-arm64-v8a/build/python-installs -name 'cv2*.so')"
+          test -n "$(find .buildozer/android/platform/build-arm64-v8a/build/python-installs -name 'color_spec.py')"
 
       - name: Save Buildozer cache
         if: always()
@@ -129,7 +138,9 @@ jobs:
           path: |
             .buildozer/android/platform/build-arm64-v8a/packages
             .buildozer/android/platform/build-arm64-v8a/build/other_builds
-          key: buildozer-arm64-ndk28-v5-${{ github.run_id }}
+            .buildozer/android/platform/build-arm64-v8a/build/python-installs
+            .buildozer/android/platform/build-arm64-v8a/build/libs_collections
+          key: buildozer-arm64-ndk28-v6-${{ github.run_id }}
 
       - name: Upload VisionMate APK Artifact
         uses: actions/upload-artifact@v4
