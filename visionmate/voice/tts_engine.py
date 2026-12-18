@@ -294,7 +294,7 @@ class TTSEngine:
                     if self.headless:
                         continue
 
-                    if is_android() and self._android_tts is not None:
+                    if is_android():
                         self._speak_android(localized)
                     elif sys.platform.startswith("win") and self._should_use_gtts():
                         if not self._speak_windows_gtts(localized):
@@ -468,8 +468,11 @@ class TTSEngine:
 
     def _init_android_tts(self) -> None:
         try:
-            from jnius import PythonJavaClass, autoclass, java_method  # type: ignore
+            from jnius import autoclass  # type: ignore
 
+            Looper = autoclass("android.os.Looper")
+            if Looper.myLooper() is None:
+                Looper.prepare()
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
             TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
             activity = PythonActivity.mActivity
@@ -478,42 +481,8 @@ class TTSEngine:
                 logger.warning("Android activity is None during TTS init.")
                 return
 
-            engine_ref = self
-
-            class _TTSInitListener(PythonJavaClass):
-                __javainterfaces__ = ["android/speech/tts/TextToSpeech$OnInitListener"]
-                __javacontext__ = "app"
-
-                @java_method("(I)V")
-                def onInit(self, status):
-                    engine_ref._android_tts_init_ok = (int(status) == 0)
-                    engine_ref.android_tts_status = f"onInit={status}"
-                    engine_ref._android_tts_ready.set()
-
-            class _TTSCreateRunnable(PythonJavaClass):
-                __javainterfaces__ = ["java/lang/Runnable"]
-                __javacontext__ = "app"
-
-                @java_method("()V")
-                def run(self):
-                    try:
-                        engine_ref._android_tts = TextToSpeech(activity, engine_ref._android_init_listener)
-                    except Exception as exc:
-                        engine_ref.android_tts_status = f"create-err:{exc}"
-                        logger.warning("Android TTS UI-thread create failed: %s", exc)
-                        engine_ref._android_tts_ready.set()
-
-            self._android_tts_ready.clear()
-            self._android_tts_init_ok = False
-            self._android_init_listener = _TTSInitListener()
-            self._android_init_runnable = _TTSCreateRunnable()
-            activity.runOnUiThread(self._android_init_runnable)
-            if not self._android_tts_ready.wait(timeout=2.5) or self._android_tts is None:
-                try:
-                    self._android_tts = TextToSpeech(activity, None)
-                    self.android_tts_status = "direct-init"
-                except Exception as exc:
-                    self.android_tts_status = f"direct-err:{exc}"
+            self._android_tts = TextToSpeech(activity, None)
+            self.android_tts_status = "bound-direct"
         except Exception as exc:
             self.android_tts_status = f"init-exc:{exc}"
             logger.debug("Android TTS init failed: %s", exc)
@@ -579,6 +548,17 @@ class TTSEngine:
                 retries += 1
                 rc = int(self._android_tts.speak(text, queue_mode, params, utt_id))
 
+            if rc == -1:
+                # Re-try explicitly with Google TTS engine if default failed to bind
+                try:
+                    PythonActivity = autoclass("org.kivy.android.PythonActivity")
+                    if PythonActivity.mActivity is not None:
+                        self._android_tts = TextToSpeech(PythonActivity.mActivity, None, "com.google.android.tts")
+                        time.sleep(0.4)
+                        self._android_tts.setLanguage(target_locale)
+                        rc = int(self._android_tts.speak(text, queue_mode, None))
+                except Exception:
+                    pass
             if rc == -1:
                 # Try legacy 3-arg speak or plyer fallback
                 rc = int(self._android_tts.speak(text, queue_mode, None))

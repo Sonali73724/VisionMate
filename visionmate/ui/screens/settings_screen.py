@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from kivy.clock import Clock
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.scrollview import ScrollView
@@ -30,6 +31,7 @@ class SettingsScreen(VisionMateBaseScreen):
         self._currency_lbl: MDLabel | None = None
         self._account_lbl: MDLabel | None = None
         self._diag_lbl: MDLabel | None = None
+        self._diag_clock = None
         self._rate_slider: MDSlider | None = None
         self._vol_slider: MDSlider | None = None
         self._switches: dict[str, MDSwitch] = {}
@@ -97,7 +99,7 @@ class SettingsScreen(VisionMateBaseScreen):
             size_hint_y=None,
             height=dp(28),
         )
-        lang_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(48), spacing=dp(8))
+        lang_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(48), spacing=dp(6))
         for label, code in SUPPORTED_LANGUAGES:
             lang_row.add_widget(
                 make_button(
@@ -105,8 +107,8 @@ class SettingsScreen(VisionMateBaseScreen):
                     on_release=lambda _b, l=label, c=code: self._set_language(l, c),
                     bg_color=theme.BG_SURFACE_ALT,
                     text_color=theme.TEXT_PRIMARY,
-                    height_dp=44,
-                    font_size_sp=14,
+                    height_dp=42,
+                    font_size_sp=12,
                     size_hint_x=1.0 / len(SUPPORTED_LANGUAGES),
                 )
             )
@@ -121,7 +123,7 @@ class SettingsScreen(VisionMateBaseScreen):
             size_hint_y=None,
             height=dp(28),
         )
-        wake_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(48), spacing=dp(8))
+        wake_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(48), spacing=dp(6))
         for w_label, w_val in (("Hey Vision", "hey vision"), ("VisionMate", "visionmate"), ("Speak", "speak")):
             wake_row.add_widget(
                 make_button(
@@ -129,8 +131,8 @@ class SettingsScreen(VisionMateBaseScreen):
                     on_release=lambda _b, l=w_label, v=w_val: self._set_wake_word(l, v),
                     bg_color=theme.BG_SURFACE_ALT,
                     text_color=theme.TEXT_PRIMARY,
-                    height_dp=44,
-                    font_size_sp=14,
+                    height_dp=42,
+                    font_size_sp=12,
                     size_hint_x=1.0 / 3.0,
                 )
             )
@@ -360,13 +362,18 @@ class SettingsScreen(VisionMateBaseScreen):
             self._currency_lbl.text = f"Preferred Currency: {s.preferred_currency}"
         self.coordinator.speak("Settings reset to defaults.", SpeechPriority.HIGH, True)
 
-    def _run_diagnostics(self) -> None:
-        self.coordinator.haptics.vibrate(HapticPattern.TAP)
-        self.coordinator.speak(
-            "VisionMate voice test. Speech output is working.",
-            priority=SpeechPriority.HIGH,
-            interrupt=True,
-        )
+    def on_enter(self, *_args) -> None:
+        super().on_enter(*_args)
+        self._refresh_diag_label()
+        if self._diag_clock is None:
+            self._diag_clock = Clock.schedule_interval(lambda _dt: self._refresh_diag_label(), 1.2)
+
+    def on_leave(self, *_args) -> None:
+        if self._diag_clock is not None:
+            self._diag_clock.cancel()
+            self._diag_clock = None
+
+    def _refresh_diag_label(self) -> None:
         tts_st = getattr(self.coordinator.tts, "android_tts_status", "desktop")
         cam_err = self.coordinator.camera.error_message or "OK"
         log_tail = ""
@@ -380,6 +387,15 @@ class SettingsScreen(VisionMateBaseScreen):
             pass
         if self._diag_lbl:
             self._diag_lbl.text = f"TTS: {tts_st} | Cam: {cam_err}{log_tail}"
+
+    def _run_diagnostics(self) -> None:
+        self.coordinator.haptics.vibrate(HapticPattern.TAP)
+        self.coordinator.speak(
+            "VisionMate voice test. Speech output is working.",
+            priority=SpeechPriority.HIGH,
+            interrupt=True,
+        )
+        self._refresh_diag_label()
 
     def _logout(self) -> None:
         self.coordinator.haptics.vibrate(HapticPattern.TAP)

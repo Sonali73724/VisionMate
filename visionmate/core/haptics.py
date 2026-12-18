@@ -81,13 +81,13 @@ class HapticFeedback:
             if vibrator is None or not vibrator.hasVibrator():
                 return False
 
-            timings = _ANDROID_PATTERNS[pattern]
+            duration_ms = max(20, int(round(_SIMPLE_DURATIONS_S.get(pattern, 0.05) * 1000)))
             if BuildVersion.SDK_INT >= 26:
                 VibrationEffect = autoclass("android.os.VibrationEffect")
-                effect = VibrationEffect.createWaveform(timings, -1)
+                effect = VibrationEffect.createOneShot(duration_ms, VibrationEffect.DEFAULT_AMPLITUDE)
                 vibrator.vibrate(effect)
             else:
-                vibrator.vibrate(timings, -1)
+                vibrator.vibrate(duration_ms)
             return True
         except Exception as exc:
             logger.debug("Android Vibrator unavailable: %s", exc)

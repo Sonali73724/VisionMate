@@ -45,6 +45,8 @@ class VisionMateApp(MDApp):
         self._silent_turns = 0
 
     def build(self):
+        if is_android():
+            self._disable_kivymd_fbo_ripple()
         self.theme_cls.theme_style = "Dark"
         self.theme_cls.primary_palette = "Cyan"
 
@@ -89,6 +91,26 @@ class VisionMateApp(MDApp):
             )
             if self.coordinator.settings_mgr.settings.wake_word_enabled:
                 Clock.schedule_once(lambda _dt: self.coordinator.wake_word.start(), 0.4)
+
+    @staticmethod
+    def _disable_kivymd_fbo_ripple() -> None:
+        """Disable KivyMD 2.0 FBO/shader ripple on Android GLES to prevent touch surface crashes."""
+        try:
+            from kivymd.uix.behaviors.ripple_behavior import M3CommonRipple
+
+            def _noop_fbo(self, *_args, **_kwargs) -> None:
+                self.fbo = None
+                self.ripple_effect = False
+
+            M3CommonRipple.init_fbos = _noop_fbo
+            M3CommonRipple.call_ripple_animation_methods = lambda self, *a, **kw: None
+            M3CommonRipple.lay_canvas_instructions = lambda self, *a, **kw: None
+            M3CommonRipple.start_ripple = lambda self, *a, **kw: None
+            M3CommonRipple.finish_ripple = lambda self, *a, **kw: None
+            M3CommonRipple._update_uniforms = lambda self, *a, **kw: None
+            M3CommonRipple.anim_complete = lambda self, *a, **kw: None
+        except Exception:
+            pass
 
     def on_pause(self) -> bool:
         self.coordinator.camera.pause()
