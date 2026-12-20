@@ -1,0 +1,313 @@
+rules_version = '2';
+
+// =============================================================================
+// Assumed Data Model
+// =============================================================================
+//
+// Project: visionaid-2e67b (VisionMate Assistive App)
+// Auth Provider: Firebase Authentication (Email/Password)
+//
+// Collection: users
+// Document ID: {userId} (must match request.auth.uid)
+// Fields:
+//   - uid: string (required, immutable, must equal userId / request.auth.uid, 1..128 chars)
+//   - email: string (optional, valid email format, <= 254 chars)
+//   - displayName: string (optional, 1..100 chars)
+//   - language: string (optional, 2..16 chars, e.g. "en-US")
+//   - onboardingCompleted: bool (optional)
+//   - createdAt: timestamp (required, immutable, recent server/client timestamp)
+//   - updatedAt: timestamp (optional, <= request.time)
+//
+// Subcollection: users/{userId}/settings/{settingId}
+// Document ID: {settingId} (e.g. "preferences")
+// Fields (aligned with VisionMate AppSettings):
+//   - uid: string (optional, immutable if present, must equal userId)
+//   - speechRate: number (optional, 0.5..2.0)
+//   - speechVolume: number (optional, 0.0..1.0)
+//   - language: string (optional, 2..16 chars)
+//   - autoSpeakScreen: bool (optional)
+//   - wakeWordEnabled: bool (optional)
+//   - wakeWord: string (optional, 1..50 chars)
+//   - verbosity: string (optional, one of ["brief", "normal", "detailed"])
+//   - vibrationEnabled: bool (optional)
+//   - audioCuesEnabled: bool (optional)
+//   - obstacleWarningDistanceM: number (optional, 0.5..5.0)
+//   - cameraIndex: int (optional, 0..10)
+//   - cameraMirror: bool (optional)
+//   - cameraRotationDeg: int (optional, one of [0, 90, 180, 270])
+//   - detectionFps: number (optional, 1.0..30.0)
+//   - batterySaverMode: bool (optional)
+//   - detectionConfidence: number (optional, 0.2..0.95)
+//   - offlineOnlyMode: bool (optional)
+//   - highContrastMode: bool (optional)
+//   - largeTextMode: bool (optional)
+//   - onboardingCompleted: bool (optional)
+//   - preferredCurrency: string (optional, 3..10 chars)
+//   - faceRecognitionConsent: bool (optional)
+//   - emergencyLocationConsent: bool (optional)
+//   - updatedAt: timestamp (required, <= request.time)
+//
+// Subcollection: users/{userId}/emergencyContacts/{contactId}
+// Document ID: {contactId}
+// Fields:
+//   - uid: string (required, immutable, must equal userId)
+//   - name: string (required, 1..100 chars)
+//   - phone: string (required, 3..32 chars)
+//   - relationship: string (optional, 1..50 chars)
+//   - isPrimary: bool (optional)
+//   - createdAt: timestamp (required, immutable, recent timestamp)
+//   - updatedAt: timestamp (optional, <= request.time)
+//
+// Subcollection: users/{userId}/{subcollection}/{docId} (other user-owned subcollections)
+//   - Restricted strictly to owner (request.auth.uid == userId)
+//   - Enforces key count limit (<= 30), uid integrity if present, and timestamp validity
+//
+// All other collections and nested paths are explicitly denied.
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // Helper Functions
+    // =========================================================================
+
+    // Check if the user is authenticated via Firebase Auth
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the path's userId
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verify uid field matches the authenticated user on create
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    // Ensure uid field is not modified on update
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate required fields exist
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the document contains only the allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that immutable fields have not changed on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate optional string length bounds
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        (data[field] is string &&
+         data[field].size() >= minLen &&
+         data[field].size() <= maxLen);
+    }
+
+    // Validate optional boolean
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    // Validate optional numeric range (int or float)
+    function isValidOptionalNumberRange(data, field, minVal, maxVal) {
+      return !(field in data) ||
+        (data[field] is number &&
+         data[field] >= minVal &&
+         data[field] <= maxVal);
+    }
+
+    // Validate email format
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // Validate that a timestamp is recent (within the last 5 minutes, not in the future)
+    function isRecent(time) {
+      return time is timestamp &&
+        time > request.time - duration.value(5, 'm') &&
+        time <= request.time;
+    }
+
+    // =========================================================================
+    // Domain Validators (Used in BOTH create and update)
+    // =========================================================================
+
+    function isValidUser(data, userId) {
+      return hasOnlyAllowedFields([
+          'uid', 'email', 'displayName', 'language',
+          'onboardingCompleted', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(['uid', 'createdAt']) &&
+        data.uid is string &&
+        data.uid == userId &&
+        data.uid.size() >= 1 &&
+        data.uid.size() <= 128 &&
+        (!('email' in data) || isValidEmail(data.email)) &&
+        isValidOptionalString(data, 'displayName', 1, 100) &&
+        isValidOptionalString(data, 'language', 2, 16) &&
+        isValidOptionalBool(data, 'onboardingCompleted') &&
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidUserSettings(data, userId) {
+      return hasOnlyAllowedFields([
+          'uid', 'speechRate', 'speechVolume', 'language', 'autoSpeakScreen',
+          'wakeWordEnabled', 'wakeWord', 'verbosity', 'vibrationEnabled',
+          'audioCuesEnabled', 'obstacleWarningDistanceM', 'cameraIndex',
+          'cameraMirror', 'cameraRotationDeg', 'detectionFps', 'batterySaverMode',
+          'detectionConfidence', 'offlineOnlyMode', 'highContrastMode',
+          'largeTextMode', 'onboardingCompleted', 'preferredCurrency',
+          'faceRecognitionConsent', 'emergencyLocationConsent', 'updatedAt'
+        ]) &&
+        hasRequiredFields(['updatedAt']) &&
+        (!('uid' in data) || (data.uid is string && data.uid == userId)) &&
+        isValidOptionalNumberRange(data, 'speechRate', 0.5, 2.0) &&
+        isValidOptionalNumberRange(data, 'speechVolume', 0.0, 1.0) &&
+        isValidOptionalString(data, 'language', 2, 16) &&
+        isValidOptionalBool(data, 'autoSpeakScreen') &&
+        isValidOptionalBool(data, 'wakeWordEnabled') &&
+        isValidOptionalString(data, 'wakeWord', 1, 50) &&
+        (!('verbosity' in data) || data.verbosity in ['brief', 'normal', 'detailed']) &&
+        isValidOptionalBool(data, 'vibrationEnabled') &&
+        isValidOptionalBool(data, 'audioCuesEnabled') &&
+        isValidOptionalNumberRange(data, 'obstacleWarningDistanceM', 0.5, 5.0) &&
+        (!('cameraIndex' in data) || (data.cameraIndex is int && data.cameraIndex >= 0 && data.cameraIndex <= 10)) &&
+        isValidOptionalBool(data, 'cameraMirror') &&
+        (!('cameraRotationDeg' in data) || (data.cameraRotationDeg is int && data.cameraRotationDeg in [0, 90, 180, 270])) &&
+        isValidOptionalNumberRange(data, 'detectionFps', 1.0, 30.0) &&
+        isValidOptionalBool(data, 'batterySaverMode') &&
+        isValidOptionalNumberRange(data, 'detectionConfidence', 0.2, 0.95) &&
+        isValidOptionalBool(data, 'offlineOnlyMode') &&
+        isValidOptionalBool(data, 'highContrastMode') &&
+        isValidOptionalBool(data, 'largeTextMode') &&
+        isValidOptionalBool(data, 'onboardingCompleted') &&
+        isValidOptionalString(data, 'preferredCurrency', 3, 10) &&
+        isValidOptionalBool(data, 'faceRecognitionConsent') &&
+        isValidOptionalBool(data, 'emergencyLocationConsent') &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    function isValidEmergencyContact(data, userId) {
+      return hasOnlyAllowedFields([
+          'uid', 'name', 'phone', 'relationship', 'isPrimary',
+          'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(['uid', 'name', 'phone', 'createdAt']) &&
+        data.uid is string &&
+        data.uid == userId &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 100 &&
+        data.phone is string &&
+        data.phone.size() >= 3 &&
+        data.phone.size() <= 32 &&
+        isValidOptionalString(data, 'relationship', 1, 50) &&
+        isValidOptionalBool(data, 'isPrimary') &&
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidGenericUserSubdoc(data, userId) {
+      return data.keys().size() <= 30 &&
+        (!('uid' in data) || (data.uid is string && data.uid == userId)) &&
+        (!('createdAt' in data) || (data.createdAt is timestamp && data.createdAt <= request.time)) &&
+        (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time)) &&
+        isValidOptionalString(data, 'title', 1, 200) &&
+        isValidOptionalString(data, 'name', 1, 100) &&
+        isValidOptionalString(data, 'label', 1, 100) &&
+        isValidOptionalString(data, 'note', 0, 2000);
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    match /users/{userId} {
+      // Users may only read and manage their own user document
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+        uidUnchanged() &&
+        isValidUser(request.resource.data, userId) &&
+        isRecent(request.resource.data.createdAt);
+      allow update: if isOwner(userId) &&
+        uidNotModified() &&
+        areImmutableFieldsUnchanged(['uid', 'createdAt']) &&
+        isValidUser(request.resource.data, userId);
+      allow delete: if isOwner(userId);
+
+      // User accessibility & app settings subcollection
+      match /settings/{settingId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          uidUnchanged() &&
+          isValidUserSettings(request.resource.data, userId);
+        allow update: if isOwner(userId) &&
+          uidNotModified() &&
+          areImmutableFieldsUnchanged(['uid']) &&
+          isValidUserSettings(request.resource.data, userId);
+        allow delete: if isOwner(userId);
+      }
+
+      // User emergency contacts subcollection
+      match /emergencyContacts/{contactId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          uidUnchanged() &&
+          isValidEmergencyContact(request.resource.data, userId) &&
+          isRecent(request.resource.data.createdAt);
+        allow update: if isOwner(userId) &&
+          uidNotModified() &&
+          areImmutableFieldsUnchanged(['uid', 'createdAt']) &&
+          isValidEmergencyContact(request.resource.data, userId);
+        allow delete: if isOwner(userId);
+      }
+
+      // Other user-owned subcollections under /users/{userId}
+      // (Explicitly excludes 'settings' and 'emergencyContacts' to prevent validator bypass)
+      match /{subcollection}/{docId} {
+        allow read: if isOwner(userId) &&
+          subcollection != 'settings' &&
+          subcollection != 'emergencyContacts';
+        allow create: if isOwner(userId) &&
+          subcollection != 'settings' &&
+          subcollection != 'emergencyContacts' &&
+          uidUnchanged() &&
+          isValidGenericUserSubdoc(request.resource.data, userId);
+        allow update: if isOwner(userId) &&
+          subcollection != 'settings' &&
+          subcollection != 'emergencyContacts' &&
+          uidNotModified() &&
+          areImmutableFieldsUnchanged(['uid', 'createdAt']) &&
+          isValidGenericUserSubdoc(request.resource.data, userId);
+        allow delete: if isOwner(userId) &&
+          subcollection != 'settings' &&
+          subcollection != 'emergencyContacts';
+      }
+    }
+
+    // =========================================================================
+    // Default Deny Fallback
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
