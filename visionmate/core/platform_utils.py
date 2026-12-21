@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import os
 from pathlib import Path
 from typing import Callable
@@ -194,6 +193,121 @@ def _save_square_profile_photo(src_path: Path, dest_path: Path, size: int = 512)
         raise
 
 
+def _save_android_uri_square_photo(act, uri, dest_path: Path, size: int = 512) -> Path:
+    """Decode an Android content:// URI directly via BitmapFactory + ExifInterface into a square JPEG."""
+    from jnius import autoclass  # type: ignore
+
+    BitmapFactory = autoclass("android.graphics.BitmapFactory")
+    BitmapOptions = autoclass("android.graphics.BitmapFactory$Options")
+    Bitmap = autoclass("android.graphics.Bitmap")
+    CompressFormat = autoclass("android.graphics.Bitmap$CompressFormat")
+    Matrix = autoclass("android.graphics.Matrix")
+    FileOutputStream = autoclass("java.io.FileOutputStream")
+
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    resolver = act.getContentResolver()
+
+    # 1. Inspect bounds first so huge camera images downsample cleanly without OOM
+    in_sample = 1
+    try:
+        bounds_stream = resolver.openInputStream(uri)
+        if bounds_stream is not None:
+            try:
+                opts_bounds = BitmapOptions()
+                opts_bounds.inJustDecodeBounds = True
+                BitmapFactory.decodeStream(bounds_stream, None, opts_bounds)
+                ow, oh = int(opts_bounds.outWidth), int(opts_bounds.outHeight)
+                if ow > 0 and oh > 0:
+                    while (ow // in_sample) > size * 3 and (oh // in_sample) > size * 3:
+                        in_sample *= 2
+            finally:
+                try:
+                    bounds_stream.close()
+                except Exception:
+                    pass
+    except Exception:
+        in_sample = 1
+
+    # 2. Decode sampled Bitmap directly from URI InputStream
+    bmp = None
+    decode_stream = resolver.openInputStream(uri)
+    if decode_stream is not None:
+        try:
+            opts = BitmapOptions()
+            opts.inSampleSize = in_sample
+            bmp = BitmapFactory.decodeStream(decode_stream, None, opts)
+        finally:
+            try:
+                decode_stream.close()
+            except Exception:
+                pass
+
+    if bmp is None:
+        try:
+            Media = autoclass("android.provider.MediaStore$Images$Media")
+            bmp = Media.getBitmap(resolver, uri)
+        except Exception:
+            bmp = None
+
+    if bmp is None:
+        raise ValueError("Unsupported or unreadable gallery image.")
+
+    # 3. Read EXIF orientation safely (Android API 24+)
+    rot_deg = 0.0
+    try:
+        ExifInterface = autoclass("android.media.ExifInterface")
+        exif_stream = resolver.openInputStream(uri)
+        if exif_stream is not None:
+            try:
+                exif = ExifInterface(exif_stream)
+                ori = int(exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL))
+                if ori == int(ExifInterface.ORIENTATION_ROTATE_90):
+                    rot_deg = 90.0
+                elif ori == int(ExifInterface.ORIENTATION_ROTATE_180):
+                    rot_deg = 180.0
+                elif ori == int(ExifInterface.ORIENTATION_ROTATE_270):
+                    rot_deg = 270.0
+            finally:
+                try:
+                    exif_stream.close()
+                except Exception:
+                    pass
+    except Exception:
+        rot_deg = 0.0
+
+    # 4. Rotate if needed, center-crop square, and scale to 512x512 JPEG
+    if rot_deg != 0.0:
+        mat = Matrix()
+        mat.postRotate(rot_deg)
+        rotated = Bitmap.createBitmap(bmp, 0, 0, int(bmp.getWidth()), int(bmp.getHeight()), mat, True)
+        if rotated is not None and rotated != bmp:
+            bmp.recycle()
+            bmp = rotated
+
+    bw, bh = int(bmp.getWidth()), int(bmp.getHeight())
+    side = min(bw, bh)
+    x0 = max(0, (bw - side) // 2)
+    y0 = max(0, (bh - side) // 2)
+    cropped = Bitmap.createBitmap(bmp, x0, y0, side, side)
+    scaled = Bitmap.createScaledBitmap(cropped, size, size, True)
+    if cropped != bmp:
+        bmp.recycle()
+    if scaled != cropped:
+        cropped.recycle()
+
+    fos = FileOutputStream(str(dest_path))
+    try:
+        ok = bool(scaled.compress(CompressFormat.JPEG, 92, fos))
+        fos.flush()
+    finally:
+        fos.close()
+        scaled.recycle()
+
+    if not ok or not dest_path.exists() or dest_path.stat().st_size == 0:
+        raise IOError("Failed writing compressed profile JPEG.")
+    return dest_path
+
+
 def pick_profile_photo_async(
     dest_path: Path,
     on_selected: Callable[[Path], None],
@@ -202,8 +316,6 @@ def pick_profile_photo_async(
     """Open native Android gallery picker or desktop file dialog and save square avatar."""
     if is_android():
         def _launch_picker() -> None:
-            import tempfile
-            import threading
             from android import activity  # type: ignore
             from jnius import autoclass  # type: ignore
 
@@ -241,60 +353,11 @@ def pick_profile_photo_async(
                             on_error("No photo returned by gallery.")
                         return
 
-                    stream = act.getContentResolver().openInputStream(uri)
-                    if stream is None:
-                        if on_error:
-                            on_error("Unable to read selected image.")
-                        return
-
-                    # Read into JVM ByteArrayOutputStream using a true Java byte[] buffer
-                    # (PyJNIus bytearray arguments are copy-in only and stay zeroed on read!)
-                    ByteArrayOutputStream = autoclass("java.io.ByteArrayOutputStream")
-                    JavaArray = autoclass("java.lang.reflect.Array")
-                    JavaByte = autoclass("java.lang.Byte")
-                    Base64 = autoclass("android.util.Base64")
-                    baos = ByteArrayOutputStream()
-                    jbuf = JavaArray.newInstance(JavaByte.TYPE, 16384)
-                    try:
-                        while True:
-                            n = int(stream.read(jbuf))
-                            if n <= 0:
-                                break
-                            baos.write(jbuf, 0, n)
-                    finally:
-                        try:
-                            stream.close()
-                        except Exception:
-                            pass
-
-                    b64_str = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-                    raw_bytes = base64.b64decode(b64_str) if b64_str else b""
-                    if not raw_bytes:
-                        if on_error:
-                            on_error("Selected image file was empty.")
-                        return
-
-                    def _process_bytes() -> None:
-                        tmp_fd, tmp_name = tempfile.mkstemp(prefix="vm_avatar_", suffix=".img")
-                        os.close(tmp_fd)
-                        tmp_path = Path(tmp_name)
-                        try:
-                            tmp_path.write_bytes(raw_bytes)
-                            saved = _save_square_profile_photo(tmp_path, dest_path)
-                            on_selected(saved)
-                        except Exception as inner_exc:
-                            if on_error:
-                                on_error(f"Could not process photo: {inner_exc}")
-                        finally:
-                            try:
-                                tmp_path.unlink(missing_ok=True)
-                            except Exception:
-                                pass
-
-                    threading.Thread(target=_process_bytes, name="VisionMatePhotoSave", daemon=True).start()
+                    saved = _save_android_uri_square_photo(act, uri, dest_path)
+                    on_selected(saved)
                 except Exception as exc:
                     if on_error:
-                        on_error(f"Could not load photo: {exc}")
+                        on_error(f"Could not save photo: {exc}")
 
             _ACTIVE_PICKER_CALLBACKS.add(_on_result)
             activity.bind(on_activity_result=_on_result)
