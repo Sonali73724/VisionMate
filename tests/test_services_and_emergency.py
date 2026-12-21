@@ -96,7 +96,7 @@ def test_profile_photo_square_crop_and_android_camera_orientation(tmp_path) -> N
     with PILImage.open(saved) as out_im:
         assert out_im.size == (256, 256)
 
-    # Verify Android NV21 portrait rotation without unrequested horizontal flip
+    # Verify Android NV21 portrait rotation + selfie mirror for Front vs Back camera
     cam = CameraManager(camera_index=1)
     cam.set_orientation(mirror_horizontal=False, rotation_deg=0)
     # Create an asymmetrical landscape frame (H=40, W=60) and encode as YUV NV21 bytes
@@ -123,12 +123,22 @@ def test_profile_photo_square_crop_and_android_camera_orientation(tmp_path) -> N
                 cam._running = False
             return self._payload
 
+    # Front camera (270 deg CW + horizontal mirror) -> bottom-right green marker
     cam._android_cam = _FakeAndroidCam(nv21_bytes)
     cam._running = True
-    cam._android_capture_loop(60, 40, cam_idx=1, cw_deg=270)
-    frame, _ = cam.get_latest_frame()
-    assert frame is not None
-    assert frame.shape == (60, 40, 3)  # Portrait after 270 deg CW rotation
-    # Top-left (0:10, 0:15) rotated 270 deg CW (= 90 deg CCW) moves to bottom-left (45:60, 0:10) without mirroring
-    assert int(frame[50, 5, 1]) > 180
-    assert int(frame[50, 35, 1]) < 80
+    cam._android_capture_loop(60, 40, cam_idx=1, cw_deg=270, is_front=True)
+    frame_front, _ = cam.get_latest_frame()
+    assert frame_front is not None
+    assert frame_front.shape == (60, 40, 3)
+    assert int(frame_front[50, 35, 1]) > 180
+    assert int(frame_front[50, 5, 1]) < 80
+
+    # Back camera (90 deg CW, no mirror) -> top-right green marker
+    cam._android_cam = _FakeAndroidCam(nv21_bytes)
+    cam._running = True
+    cam._android_capture_loop(60, 40, cam_idx=0, cw_deg=90, is_front=False)
+    frame_back, _ = cam.get_latest_frame()
+    assert frame_back is not None
+    assert frame_back.shape == (60, 40, 3)
+    assert int(frame_back[5, 35, 1]) > 180
+    assert int(frame_back[5, 5, 1]) < 80

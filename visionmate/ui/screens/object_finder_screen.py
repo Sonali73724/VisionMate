@@ -36,7 +36,7 @@ class ObjectFinderScreen(VisionMateBaseScreen):
 
         input_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(56), spacing=dp(8))
         self._target_input = MDTextField(
-            MDTextFieldHintText(text="Object (e.g., water bottle, chair)"),
+            MDTextFieldHintText(text="Object (e.g. bottle, chair)"),
             mode="outlined",
             size_hint_x=0.68,
         )

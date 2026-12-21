@@ -30,22 +30,24 @@ class FaceAwarenessEngine:
     def __init__(self, consent_store_dir: Optional[Path | str] = None) -> None:
         self.consent_store_dir = Path(consent_store_dir) if consent_store_dir else None
         self._detect_lock = threading.Lock()
-        self._face_cascade = self._load_cascade()
+        self._face_cascade = self._load_cascade("haarcascade_frontalface_default.xml")
+        self._smile_cascade = self._load_cascade("haarcascade_smile.xml")
         self._yunet_detector = self._load_yunet()
+        self._last_landmarks: dict[tuple[int, int, int, int], np.ndarray] = {}
         self._contacts: dict[str, list[np.ndarray]] = {}
         if self.consent_store_dir is not None:
             self._load_contacts()
 
     @staticmethod
-    def _load_cascade():
+    def _load_cascade(filename: str = "haarcascade_frontalface_default.xml"):
         try:
             if not hasattr(cv2, "CascadeClassifier") or not hasattr(cv2, "data"):
                 return None
-            cascade_path = Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"
+            cascade_path = Path(cv2.data.haarcascades) / filename
             clf = cv2.CascadeClassifier(str(cascade_path))
             return clf if not clf.empty() else None
         except Exception as exc:
-            logger.debug("Haar face cascade unavailable: %s", exc)
+            logger.debug("Haar cascade %s unavailable: %s", filename, exc)
             return None
 
     @staticmethod
@@ -158,10 +160,10 @@ class FaceAwarenessEngine:
         for det in detections:
             if det.label != "person":
                 continue
-            x1 = max(0, int(det.bbox.x1 * w))
-            y1 = max(0, int(det.bbox.y1 * h))
-            x2 = min(w, int(det.bbox.x2 * w))
-            y2 = min(h, int(det.bbox.y2 * h))
+            x1 = max(0, int(det.box.x1 * w))
+            y1 = max(0, int(det.box.y1 * h))
+            x2 = min(w, int(det.box.x2 * w))
+            y2 = min(h, int(det.box.y2 * h))
             pw, ph = x2 - x1, y2 - y1
             if pw < 24 or ph < 24:
                 continue
@@ -298,41 +300,132 @@ class FaceAwarenessEngine:
                 except Exception:
                     pass
 
+    def _classify_expression(
+        self,
+        face_crop: np.ndarray,
+        bbox: Optional[tuple[int, int, int, int]] = None,
+        landmarks: Optional[np.ndarray] = None,
+    ) -> str:
+        """Estimate visible facial expression ('happy', 'surprised', 'sad', or 'neutral')."""
+        if face_crop is None or face_crop.size == 0:
+            return "neutral"
+        gray = cv2.cvtColor(face_crop, cv2.COLOR_BGR2GRAY) if face_crop.ndim == 3 else face_crop
+        if gray.shape[0] < 24 or gray.shape[1] < 24:
+            return "neutral"
+
+        norm = cv2.resize(gray, (96, 96), interpolation=cv2.INTER_AREA)
+        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(4, 4))
+        norm_eq = clahe.apply(norm)
+
+        # 1. Landmark-based smile / open-mouth ratio if YuNet landmarks are available
+        mouth_ratio: float | None = None
+        if landmarks is not None and bbox is not None and landmarks.shape == (5, 2):
+            re, le, _nt, rm, lm = landmarks
+            eye_dist = float(np.hypot(le[0] - re[0], le[1] - re[1]))
+            mouth_w = float(np.hypot(lm[0] - rm[0], lm[1] - rm[1]))
+            if eye_dist > 4.0:
+                mouth_ratio = mouth_w / eye_dist
+
+        # 2. Haar smile cascade on lower half of normalized face
+        haar_smile = False
+        if self._smile_cascade is not None:
+            try:
+                lower = norm_eq[48:92, 14:82]
+                smiles = self._smile_cascade.detectMultiScale(
+                    lower,
+                    scaleFactor=1.18,
+                    minNeighbors=14,
+                    minSize=(20, 12),
+                )
+                haar_smile = len(smiles) > 0
+            except Exception:
+                haar_smile = False
+
+        # 3. Mouth region geometry (open O-mouth vs upward U-smile vs downward frown)
+        mouth_roi = norm[54:86, 22:74]
+        cheek_ref = float(np.median(norm[42:58, 14:30]))
+        if cheek_ref < 25.0:
+            cheek_ref = float(np.mean(norm))
+        dark_thresh = max(12.0, cheek_ref * 0.62)
+        dark_mask = mouth_roi < dark_thresh
+        dark_ratio = float(np.mean(dark_mask))
+
+        ys, xs = np.where(dark_mask)
+        curve_delta = 0.0
+        aspect_h_w = 0.0
+        if xs.size >= 16:
+            mw = max(1, int(xs.max() - xs.min()))
+            mh = max(1, int(ys.max() - ys.min()))
+            aspect_h_w = mh / float(mw)
+            x_min, x_max = int(xs.min()), int(xs.max())
+            mid_mask = (xs >= x_min + mw * 0.30) & (xs <= x_max - mw * 0.30)
+            edge_mask = (xs <= x_min + mw * 0.25) | (xs >= x_max - mw * 0.25)
+            if np.any(mid_mask) and np.any(edge_mask):
+                # In image coordinates (+Y down), smile corners are higher (smaller Y) than center -> positive delta
+                curve_delta = float(np.mean(ys[mid_mask]) - np.mean(ys[edge_mask]))
+
+        if dark_ratio >= 0.22 and aspect_h_w >= 0.58 and (mouth_ratio is None or mouth_ratio < 0.88):
+            return "surprised"
+        if haar_smile or (mouth_ratio is not None and mouth_ratio >= 0.94) or curve_delta >= 2.0:
+            return "happy"
+        if curve_delta <= -2.2 and (mouth_ratio is None or mouth_ratio < 0.85):
+            return "sad"
+        return "neutral"
+
     def label_faces_in_frame(
         self,
         frame: np.ndarray,
         consent_enabled: bool = True,
     ) -> list[tuple[tuple[int, int, int, int], Optional[str], str]]:
         """Return [(bbox, matched_name_or_None, direction), ...] for live preview & naming."""
+        return [
+            (bbox, name, direction)
+            for bbox, name, direction, _expr in self.label_faces_with_expressions(
+                frame, consent_enabled=consent_enabled
+            )
+        ]
+
+    def label_faces_with_expressions(
+        self,
+        frame: np.ndarray,
+        consent_enabled: bool = True,
+    ) -> list[tuple[tuple[int, int, int, int], Optional[str], str, str]]:
+        """Return [(bbox, matched_name_or_None, direction, expression), ...] for live preview & speech."""
         boxes = sorted(self._detect_faces(frame), key=lambda b: b[0])
         if not boxes:
             return []
         _h, w = frame.shape[:2]
-        labeled: list[tuple[tuple[int, int, int, int], Optional[str], str]] = []
+        labeled: list[tuple[tuple[int, int, int, int], Optional[str], str, str]] = []
         for fx, fy, fw, fh in boxes:
             cx = (fx + fw / 2.0) / max(1, w)
             direction = classify_direction(cx)
+            crop = frame[fy : fy + fh, fx : fx + fw]
             matched_name: Optional[str] = None
-            if consent_enabled and self._contacts:
-                crop = frame[fy : fy + fh, fx : fx + fw]
-                if crop.size > 0:
-                    matched_name = self._match_contact(crop)
-            labeled.append(((fx, fy, fw, fh), matched_name, direction))
+            if consent_enabled and self._contacts and crop.size > 0:
+                matched_name = self._match_contact(crop)
+            landmarks = self._last_landmarks.get((fx, fy, fw, fh))
+            expression = self._classify_expression(crop, bbox=(fx, fy, fw, fh), landmarks=landmarks)
+            labeled.append(((fx, fy, fw, fh), matched_name, direction, expression))
         return labeled
 
     @staticmethod
     def draw_face_annotations(
         frame: np.ndarray,
-        labeled_faces: list[tuple[tuple[int, int, int, int], Optional[str], str]],
+        labeled_faces: list[tuple[tuple[int, int, int, int], Optional[str], str]]
+        | list[tuple[tuple[int, int, int, int], Optional[str], str, str]],
     ) -> np.ndarray:
-        """Overlay crisp bounding boxes and known names onto preview frames."""
+        """Overlay crisp bounding boxes, known names, and expressions onto preview frames."""
         out = frame.copy()
-        for (fx, fy, fw, fh), name, _direction in labeled_faces:
+        for item in labeled_faces:
+            fx, fy, fw, fh = item[0]
+            name = item[1]
+            expr = item[3] if len(item) >= 4 else ""
             color = (34, 197, 94) if name else (247, 85, 168)  # BGR: Safe Green or Neon Violet
-            label = name if name else "Face (Unsaved)"
+            base = name if name else "Face"
+            label = f"{base} ({expr.title()})" if expr else (name if name else "Face (Unsaved)")
             cv2.rectangle(out, (fx, fy), (fx + fw, fy + fh), color, 2)
             y_txt = max(22, fy - 8)
-            cv2.rectangle(out, (fx, y_txt - 20), (fx + max(110, len(label) * 11 + 12), y_txt + 4), color, -1)
+            cv2.rectangle(out, (fx, y_txt - 20), (fx + max(124, len(label) * 11 + 12), y_txt + 4), color, -1)
             cv2.putText(out, label, (fx + 5, y_txt - 3), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (12, 12, 20), 2)
         return out
 
@@ -342,38 +435,41 @@ class FaceAwarenessEngine:
         detections: list[Detection],
         consent_enabled: bool = False,
     ) -> FaceAwarenessResult:
-        """Count visible people/faces, match known contacts by name, and describe locations."""
+        """Count visible people/faces, match known contacts by name, and describe reactions."""
         person_dets = [d for d in detections if d.label == "person"]
-        labeled_faces = self.label_faces_in_frame(frame, consent_enabled=consent_enabled)
-        if not labeled_faces and person_dets and consent_enabled and self._contacts:
+        labeled_faces = self.label_faces_with_expressions(frame, consent_enabled=consent_enabled)
+        if not labeled_faces and person_dets and (consent_enabled and self._contacts or not labeled_faces):
             fallback_boxes = self._extract_person_head_boxes(frame, person_dets)
             if fallback_boxes:
                 _fh, fw = frame.shape[:2]
                 for fx, fy, bw, bh in fallback_boxes:
                     crop = frame[fy : fy + bh, fx : fx + bw]
-                    match_name = self._match_contact(crop) if crop.size > 0 else None
+                    match_name = self._match_contact(crop) if (consent_enabled and self._contacts and crop.size > 0) else None
                     direction = classify_direction((fx + bw / 2.0) / max(1, fw))
-                    labeled_faces.append(((fx, fy, bw, bh), match_name, direction))
-        face_boxes = [box for box, _name, _dir in labeled_faces]
+                    expr = self._classify_expression(crop, bbox=(fx, fy, bw, bh))
+                    labeled_faces.append(((fx, fy, bw, bh), match_name, direction, expr))
+        face_boxes = [box for box, _name, _dir, _expr in labeled_faces]
+        expressions = [expr for _box, _name, _dir, expr in labeled_faces]
 
         person_count = max(len(person_dets), len(face_boxes))
         recognized: list[str] = []
         named_phrases: list[str] = []
-        for _box, match_name, direction in labeled_faces:
+        for _box, match_name, direction, expr in labeled_faces:
             if match_name and match_name not in recognized:
                 recognized.append(match_name)
                 pos = "in front of you" if direction == "center" else f"on your {direction}"
-                named_phrases.append(f"{match_name} is {pos}.")
+                named_phrases.append(f"{match_name} is {pos}. Looks {expr}.")
 
         descriptions: list[str] = []
         if person_dets:
             for idx, p in enumerate(person_dets, start=1):
                 pos = "in front of you" if p.direction == "center" else f"on your {p.direction}"
-                descriptions.append(f"Person {idx} is {pos}, about {p.distance_m:.1f} meters away.")
+                expr_note = f" Looks {expressions[idx - 1]}." if idx - 1 < len(expressions) else ""
+                descriptions.append(f"Person {idx} is {pos}, about {p.distance_m:.1f} meters away.{expr_note}")
         elif labeled_faces:
-            for idx, (_box, _name, direction) in enumerate(labeled_faces, start=1):
+            for idx, (_box, _name, direction, expr) in enumerate(labeled_faces, start=1):
                 pos = "in front of you" if direction == "center" else f"on your {direction}"
-                descriptions.append(f"Person {idx} facing toward you {pos}.")
+                descriptions.append(f"Person {idx} facing toward you {pos}. Looks {expr}.")
 
         if person_count == 0:
             summary = "No people detected in front of the camera."
@@ -393,9 +489,11 @@ class FaceAwarenessEngine:
             descriptions=descriptions,
             consent_enabled=consent_enabled,
             spoken_summary=summary.strip(),
+            expressions=expressions,
         )
 
     def _detect_faces(self, frame: np.ndarray) -> list[tuple[int, int, int, int]]:
+        self._last_landmarks.clear()
         if frame is None or frame.size == 0:
             return []
         h, w = frame.shape[:2]
@@ -418,7 +516,11 @@ class FaceAwarenessEngine:
                     fy = max(0, int(f[1] * inv))
                     fw = max(1, min(w - fx, int(f[2] * inv)))
                     fh = max(1, min(h - fy, int(f[3] * inv)))
-                    clipped.append((fx, fy, fw, fh))
+                    box = (fx, fy, fw, fh)
+                    clipped.append(box)
+                    if len(f) >= 14:
+                        pts = np.asarray(f[4:14], dtype=np.float32).reshape(5, 2) * inv
+                        self._last_landmarks[box] = pts
                 return clipped
         if self._face_cascade is not None:
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame

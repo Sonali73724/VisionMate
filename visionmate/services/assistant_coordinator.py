@@ -116,6 +116,7 @@ class AssistantCoordinator:
         self._active_search_target: str = ""
         self._suppress_next_screen_intro: bool = False
         self._action_epoch: int = 0
+        self.current_screen: str = "splash"
 
         # Optional UI callbacks
         self.on_screen_change_requested: Optional[Callable[[str], None]] = None
@@ -252,17 +253,17 @@ class AssistantCoordinator:
         if alert.risk_level != "safe":
             sentences.insert(0, alert.spoken_message)
 
-        # If known faces are saved with consent and a person/face is visible, call them by name
+        # If known faces are saved with consent and a person/face is visible, call them by name & reaction
         if (
             self.settings_mgr.settings.face_recognition_consent
             and self.face_awareness.list_enrolled_contacts()
             and any(d.label == "person" for d in detections)
         ):
-            labeled = self.face_awareness.label_faces_in_frame(target_frame, consent_enabled=True)
-            for _box, person_name, direction in labeled:
+            labeled = self.face_awareness.label_faces_with_expressions(target_frame, consent_enabled=True)
+            for _box, person_name, direction, expr in labeled:
                 if person_name:
                     pos = "in front of you" if direction == "center" else f"on your {direction}"
-                    sentences.insert(0, f"{person_name} is {pos}.")
+                    sentences.insert(0, f"{person_name} is {pos}. Looks {expr}.")
 
         summary = " ".join(sentences)
         now = time.monotonic()
@@ -500,6 +501,22 @@ class AssistantCoordinator:
             return parsed, res.spoken_message
 
         if intent == VoiceIntent.FACE_AWARENESS:
+            if parsed.setting_action == "context_scan":
+                cur = (self.current_screen or "").strip()
+                if cur == "ocr":
+                    res_ocr = self.read_text_from_frame(frame)
+                    return parsed, res_ocr.text or "No clear text detected."
+                if cur == "currency":
+                    res_cur = self.recognize_currency_from_frame(frame)
+                    return parsed, res_cur.spoken_message
+                if cur == "live_detection":
+                    return parsed, self.describe_surroundings(frame)
+                if cur == "navigation":
+                    nav = self.get_navigation_guidance(frame)
+                    return parsed, nav.primary_instruction
+                if cur == "object_finder" and self._active_search_target:
+                    guidance = self.search_for_object(self._active_search_target, frame)
+                    return parsed, guidance.spoken_guidance
             if frame is None:
                 self._request_screen("people", suppress_intro=True)
             res = self.analyze_faces_from_frame(frame)

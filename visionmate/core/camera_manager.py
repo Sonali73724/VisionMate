@@ -229,10 +229,10 @@ class CameraManager:
                 self._paused = False
                 self._frame_event.clear()
             pw, ph = cam_holder["res"]  # type: ignore[misc]
-            cw_deg = self._query_android_sensor_rotation(self.camera_index)
+            cw_deg, is_front = self._query_android_sensor_info(self.camera_index)
             self._thread = threading.Thread(
                 target=self._android_capture_loop,
-                args=(int(pw), int(ph), int(self.camera_index), int(cw_deg)),
+                args=(int(pw), int(ph), int(self.camera_index), int(cw_deg), bool(is_front)),
                 name="VisionMateAndroidCamThread",
                 daemon=True,
             )
@@ -244,9 +244,10 @@ class CameraManager:
             return False
 
     @staticmethod
-    def _query_android_sensor_rotation(cam_idx: int) -> int:
-        """Compute exact clockwise rotation (0/90/180/270) from Android CameraInfo + Display rotation."""
-        fallback = 270 if int(cam_idx) == 1 else 90
+    def _query_android_sensor_info(cam_idx: int) -> tuple[int, bool]:
+        """Return (cw_deg, is_front) from Android CameraInfo + Display rotation."""
+        fallback_front = int(cam_idx) == 1
+        fallback_cw = 270 if fallback_front else 90
         try:
             from jnius import autoclass  # type: ignore
 
@@ -274,13 +275,22 @@ class CameraManager:
                 cw_deg = (int(info.orientation) + disp_deg) % 360
             else:
                 cw_deg = (int(info.orientation) - disp_deg + 360) % 360
-            return cw_deg if cw_deg in (0, 90, 180, 270) else fallback
+            return (cw_deg if cw_deg in (0, 90, 180, 270) else fallback_cw), is_front
         except Exception:
-            return fallback
+            return fallback_cw, fallback_front
 
-    def _android_capture_loop(self, pw: int, ph: int, cam_idx: int = 0, cw_deg: int | None = None) -> None:
+    def _android_capture_loop(
+        self,
+        pw: int,
+        ph: int,
+        cam_idx: int = 0,
+        cw_deg: int | None = None,
+        is_front: bool | None = None,
+    ) -> None:
+        if is_front is None:
+            is_front = cam_idx == 1
         if cw_deg not in (0, 90, 180, 270):
-            cw_deg = 270 if cam_idx == 1 else 90
+            cw_deg = 270 if is_front else 90
         while self._running:
             if self._paused or self._android_cam is None:
                 time.sleep(0.05)
@@ -301,14 +311,16 @@ class CameraManager:
                     if nv21_raw.size >= expected:
                         nv21 = nv21_raw[:expected].reshape((ph + ph // 2, pw))
                         bgr = cv2.cvtColor(nv21, cv2.COLOR_YUV2BGR_NV21)
-                        # Rotate raw sensor NV21 clockwise to match natural upright portrait orientation;
-                        # horizontal mirroring stays explicitly controlled via settings.camera_mirror.
+                        # Rotate raw sensor NV21 clockwise to natural upright orientation,
+                        # and mirror front-facing selfie stream horizontally like standard Android preview.
                         if cw_deg == 90:
                             bgr = cv2.rotate(bgr, cv2.ROTATE_90_CLOCKWISE)
                         elif cw_deg == 180:
                             bgr = cv2.rotate(bgr, cv2.ROTATE_180)
                         elif cw_deg == 270:
                             bgr = cv2.rotate(bgr, cv2.ROTATE_90_COUNTERCLOCKWISE)
+                        if is_front:
+                            bgr = cv2.flip(bgr, 1)
                         oriented = self._orient_frame(bgr)
                         with self._lock:
                             self._latest_frame = oriented

@@ -69,6 +69,48 @@ def test_multiple_saved_faces_recognized_and_called_by_name(tmp_path) -> None:
     assert reloaded.list_enrolled_contacts() == ["Riya"]
 
 
+def test_face_expression_classification_and_voice_scan(tmp_path) -> None:
+    import cv2
+    from visionmate.services.assistant_coordinator import AssistantCoordinator
+
+    engine = FaceAwarenessEngine(consent_store_dir=tmp_path / "faces_expr")
+
+    # Happy face (clear upward U-smile curve)
+    happy_crop = np.full((96, 96, 3), 185, dtype=np.uint8)
+    cv2.circle(happy_crop, (32, 34), 6, (25, 25, 25), -1)
+    cv2.circle(happy_crop, (64, 34), 6, (25, 25, 25), -1)
+    cv2.ellipse(happy_crop, (48, 66), (20, 10), 0, 0, 180, (25, 25, 25), 3)
+
+    # Surprised face (tall dark open O-mouth)
+    surprised_crop = np.full((96, 96, 3), 185, dtype=np.uint8)
+    cv2.circle(surprised_crop, (32, 32), 7, (25, 25, 25), -1)
+    cv2.circle(surprised_crop, (64, 32), 7, (25, 25, 25), -1)
+    cv2.ellipse(surprised_crop, (48, 70), (11, 13), 0, 0, 360, (20, 20, 20), -1)
+
+    # Neutral face (straight horizontal mouth)
+    neutral_crop = np.full((96, 96, 3), 185, dtype=np.uint8)
+    cv2.circle(neutral_crop, (32, 34), 6, (25, 25, 25), -1)
+    cv2.circle(neutral_crop, (64, 34), 6, (25, 25, 25), -1)
+    cv2.line(neutral_crop, (30, 70), (66, 70), (25, 25, 25), 3)
+
+    assert engine._classify_expression(happy_crop) == "happy"
+    assert engine._classify_expression(surprised_crop) == "surprised"
+    assert engine._classify_expression(neutral_crop) == "neutral"
+
+    # Coordinator voice command "scan" triggers face scan and announces reaction
+    coord = AssistantCoordinator(data_dir=tmp_path / "coord_scan", headless_tts=True)
+    try:
+        scene = np.zeros((240, 320, 3), dtype=np.uint8)
+        scene[40:136, 112:208] = happy_crop
+        coord.face_awareness._detect_faces = lambda _f: [(112, 40, 96, 96)]  # type: ignore[method-assign]
+        coord.current_screen = "people"
+        parsed, reply = coord.handle_voice_command("scan", frame=scene)
+        assert parsed.intent.value == "face_awareness"
+        assert "happy" in reply.lower()
+    finally:
+        coord.shutdown()
+
+
 def test_object_search_synonyms_and_guidance() -> None:
     search = ObjectSearchEngine()
     assert search.resolve_target("Find my water bottle") == "bottle"

@@ -105,6 +105,7 @@ class FaceAwarenessResult:
     descriptions: list[str]
     consent_enabled: bool
     spoken_summary: str
+    expressions: list[str] = field(default_factory=list)
 
 
 @dataclass

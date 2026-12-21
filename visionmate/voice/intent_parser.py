@@ -399,7 +399,20 @@ class IntentParser:
         ):
             return ParsedIntent(VoiceIntent.RECOGNIZE_CURRENCY, cleaned)
 
-        # 5. Face & Person Awareness
+        # 5. Face & Person Awareness & Bare "scan" command
+        if low in (
+            "scan",
+            "scan now",
+            "start scan",
+            "scan please",
+            "scan karo",
+            "scan kro",
+            "स्कैन",
+            "स्कैन करो",
+            "स्कैन करें",
+        ):
+            return ParsedIntent(VoiceIntent.FACE_AWARENESS, cleaned, setting_action="context_scan")
+
         if any(
             p in low
             for p in (

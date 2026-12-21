@@ -67,7 +67,7 @@ class PeopleFacesScreen(VisionMateBaseScreen):
         )
         scroll = ScrollView()
         self._status_lbl = MDLabel(
-            text="Point camera at people and tap Scan People to recognize saved names.",
+            text="Point camera at people and tap Scan People (or say 'Scan') to recognize names and reactions.",
             theme_text_color="Custom",
             text_color=theme.TEXT_PRIMARY,
             font_style="Title",
@@ -88,20 +88,24 @@ class PeopleFacesScreen(VisionMateBaseScreen):
             radius=theme.CARD_RADIUS,
             orientation="vertical",
             padding=dp(12),
-            spacing=dp(7),
+            spacing=dp(8),
             size_hint_y=None,
-            height=dp(178),
+            height=dp(186),
         )
-        consent_card.add_widget(
-            MDLabel(
-                text="Scan & Save Known Faces (Multiple Allowed)",
-                theme_text_color="Custom",
-                text_color=theme.ACCENT_AMBER,
-                bold=True,
-                size_hint_y=None,
-                height=dp(22),
-            )
+        consent_card.bind(minimum_height=consent_card.setter("height"))
+        consent_hdr = MDLabel(
+            text="Scan & Save Known Faces (Multiple)",
+            theme_text_color="Custom",
+            text_color=theme.ACCENT_AMBER,
+            bold=True,
+            halign="left",
+            valign="top",
+            size_hint=(1, None),
+            height=dp(24),
         )
+        consent_hdr.bind(width=lambda inst, w: setattr(inst, "text_size", (max(dp(40), w), None)))
+        consent_hdr.bind(texture_size=lambda inst, ts: setattr(inst, "height", max(dp(22), ts[1] + dp(2))))
+        consent_card.add_widget(consent_hdr)
         self._saved_lbl = MDLabel(
             text="Saved Faces (0): None yet",
             theme_text_color="Custom",
@@ -114,10 +118,10 @@ class PeopleFacesScreen(VisionMateBaseScreen):
         )
         consent_card.add_widget(self._saved_lbl)
         self._name_field = MDTextField(
-            MDTextFieldHintText(text="Person Name (or 'Name1, Name2' for multiple)"),
+            MDTextFieldHintText(text="Person Name (e.g. Riya, Amit)"),
             mode="outlined",
             size_hint_y=None,
-            height=dp(48),
+            height=dp(52),
         )
         consent_card.add_widget(self._name_field)
 
@@ -212,7 +216,9 @@ class PeopleFacesScreen(VisionMateBaseScreen):
                 self.coordinator.settings_mgr.settings.face_recognition_consent
                 or self.coordinator.face_awareness.list_enrolled_contacts()
             )
-            self._last_labeled = self.coordinator.face_awareness.label_faces_in_frame(frame, consent_enabled=consent)
+            self._last_labeled = self.coordinator.face_awareness.label_faces_with_expressions(
+                frame, consent_enabled=consent
+            )
         annotated = self.coordinator.face_awareness.draw_face_annotations(frame, self._last_labeled)
         self._cam_view.update_frame(annotated)
 

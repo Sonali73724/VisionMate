@@ -62,6 +62,7 @@ class VisionMateApp(MDApp):
         )
 
         self.sm = ScreenManager(transition=NoTransition())
+        self.sm.bind(current=lambda _inst, val: setattr(self.coordinator, "current_screen", str(val)))
         screens = (
             SplashScreen(self.coordinator, self, name="splash"),
             OnboardingScreen(self.coordinator, self, name="onboarding"),
