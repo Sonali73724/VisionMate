@@ -1,4 +1,4 @@
-"""Screen 3: Accessible Login, Registration, and Instant Guest Access Screen."""
+"""Screen 3: Animated Reference-Styled Login, Registration, Google & Guest Access Screen."""
 
 from __future__ import annotations
 
@@ -9,13 +9,19 @@ from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.image import Image
+from kivy.uix.scrollview import ScrollView
 from kivymd.uix.button import MDIconButton
 from kivymd.uix.card import MDCard
 from kivymd.uix.label import MDIcon, MDLabel
 from kivymd.uix.textfield import MDTextField, MDTextFieldHintText
 
 from visionmate.ui import theme
-from visionmate.ui.widgets import VisionMateBaseScreen, make_button
+from visionmate.ui.widgets import (
+    AnimatedARScanOverlay,
+    AnimatedNeonWaveOverlay,
+    VisionMateBaseScreen,
+    make_button,
+)
 from visionmate.voice import SpeechPriority
 
 
@@ -43,21 +49,24 @@ class LoginScreen(VisionMateBaseScreen):
         self._switch_mode_lbl: MDLabel | None = None
         self._hero_anim: Animation | None = None
         self._hero_img: Image | None = None
+        self._ar_overlay: AnimatedARScanOverlay | None = None
+        self._wave_overlay: AnimatedNeonWaveOverlay | None = None
+        self._pin_eye_btn: MDIconButton | None = None
 
     @staticmethod
     def _make_mini_callout(icon_name: str, title: str, dist: str, pos_hint: dict) -> MDCard:
         pill = MDCard(
             style="filled",
             theme_bg_color="Custom",
-            md_bg_color=(0.10, 0.05, 0.22, 0.88),
+            md_bg_color=(0.11, 0.06, 0.24, 0.88),
             line_color=(0.68, 0.38, 1.0, 0.95),
             line_width=1.2,
-            radius=[dp(12)],
+            radius=[dp(14)],
             orientation="horizontal",
-            padding=(dp(10), dp(4)),
-            spacing=dp(8),
+            padding=(dp(8), dp(3)),
+            spacing=dp(6),
             size_hint=(None, None),
-            size=(dp(124), dp(38)),
+            size=(dp(116), dp(34)),
             pos_hint=pos_hint,
         )
         pill.add_widget(
@@ -65,11 +74,11 @@ class LoginScreen(VisionMateBaseScreen):
                 icon=icon_name,
                 theme_icon_color="Custom",
                 icon_color=(0.98, 0.98, 1.0, 1.0),
-                font_size=dp(18),
+                font_size=dp(16),
                 pos_hint={"center_y": 0.5},
             )
         )
-        col = BoxLayout(orientation="vertical", spacing=dp(1), pos_hint={"center_y": 0.5})
+        col = BoxLayout(orientation="vertical", spacing=dp(0), pos_hint={"center_y": 0.5})
         col.add_widget(
             MDLabel(
                 text=title,
@@ -79,63 +88,109 @@ class LoginScreen(VisionMateBaseScreen):
                 font_style="Label",
                 role="small",
                 size_hint_y=None,
-                height=dp(15),
+                height=dp(14),
             )
         )
         col.add_widget(
             MDLabel(
                 text=dist,
                 theme_text_color="Custom",
-                text_color=(0.88, 0.84, 0.98, 1.0),
+                text_color=(0.86, 0.80, 0.98, 1.0),
                 font_style="Body",
                 role="small",
                 size_hint_y=None,
-                height=dp(13),
+                height=dp(12),
             )
         )
         pill.add_widget(col)
         return pill
 
-    def _start_hero_animation(self) -> None:
-        if self._hero_img is None:
+    def _start_animations(self) -> None:
+        if self._hero_img is not None:
+            Animation.cancel_all(self._hero_img)
+            anim = (
+                Animation(pos_hint={"x": -0.04, "y": -0.03}, size_hint=(1.08, 1.08), duration=6.5, t="in_out_sine")
+                + Animation(pos_hint={"x": 0.0, "y": 0.0}, size_hint=(1.02, 1.02), duration=6.5, t="in_out_sine")
+            )
+            anim.repeat = True
+            anim.start(self._hero_img)
+            self._hero_anim = anim
+        if self._ar_overlay is not None:
+            self._ar_overlay.start()
+        if self._wave_overlay is not None:
+            self._wave_overlay.start()
+
+    def _stop_animations(self) -> None:
+        if self._hero_img is not None:
+            Animation.cancel_all(self._hero_img)
+        if self._ar_overlay is not None:
+            self._ar_overlay.stop()
+        if self._wave_overlay is not None:
+            self._wave_overlay.stop()
+
+    def _toggle_pin_visibility(self) -> None:
+        if self._pin_field is None:
             return
-        Animation.cancel_all(self._hero_img)
-        anim = (
-            Animation(pos_hint={"x": -0.04, "y": -0.03}, size_hint=(1.10, 1.10), duration=7.0, t="in_out_sine")
-            + Animation(pos_hint={"x": 0.0, "y": 0.0}, size_hint=(1.04, 1.04), duration=7.0, t="in_out_sine")
-        )
-        anim.repeat = True
-        anim.start(self._hero_img)
-        self._hero_anim = anim
+        hidden = not self._pin_field.password
+        self._pin_field.password = hidden
+        if self._confirm_pin_field is not None:
+            self._confirm_pin_field.password = hidden
+        if self._pin_eye_btn is not None:
+            self._pin_eye_btn.icon = "eye-off" if hidden else "eye"
 
     def build_ui(self) -> None:
-        root = FloatLayout()
+        scroll = ScrollView(do_scroll_x=False, size_hint=(1, 1))
+        page = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(8), padding=(0, 0, 0, dp(14)))
+        page.bind(minimum_height=page.setter("height"))
 
-        # Full-screen animated background image
+        # Top Hero Street Banner + Animated AR Overlay + Neon Purple Wave Divider
+        hero_box = FloatLayout(size_hint=(1, None), height=dp(168))
         hero_path = Path(__file__).resolve().parents[3] / "assets" / "icons" / "home_hero.jpg"
         if hero_path.exists():
             self._hero_img = Image(
                 source=str(hero_path),
                 fit_mode="cover",
-                size_hint=(1.04, 1.04),
+                size_hint=(1.02, 1.02),
                 pos_hint={"x": 0.0, "y": 0.0},
             )
-            root.add_widget(self._hero_img)
-            self._start_hero_animation()
+            hero_box.add_widget(self._hero_img)
 
-        # Dark purple-indigo readability scrim over bottom 72% of background
-        root.add_widget(
+        # Purple bottom gradient tint over hero photo
+        hero_box.add_widget(
             MDCard(
                 style="filled",
                 theme_bg_color="Custom",
-                md_bg_color=(0.04, 0.03, 0.11, 0.72),
+                md_bg_color=(0.07, 0.04, 0.16, 0.45),
                 radius=[0],
-                size_hint=(1, 0.74),
+                size_hint=(1, 1),
                 pos_hint={"x": 0, "y": 0},
             )
         )
 
-        # Floating top controls & AR callouts over the upper background
+        # Animated AR scan reticle + node lines + mini callout badges
+        self._ar_overlay = AnimatedARScanOverlay(
+            reticle_center=(0.47, 0.56),
+            reticle_size=(0.24, 0.46),
+            nodes=((0.44, 0.72), (0.53, 0.52), (0.49, 0.34)),
+            targets=((0.67, 0.80), (0.67, 0.55), (0.67, 0.30)),
+            size_hint=(1, 1),
+            pos_hint={"x": 0, "y": 0},
+        )
+        self._ar_overlay.add_widget(self._make_mini_callout("bus", "Bus Stop", "12 m", {"right": 0.96, "top": 0.93}))
+        self._ar_overlay.add_widget(self._make_mini_callout("seat", "Bench", "5 m", {"right": 0.96, "top": 0.68}))
+        self._ar_overlay.add_widget(self._make_mini_callout("stairs", "Stairs", "8 m", {"right": 0.96, "top": 0.43}))
+        hero_box.add_widget(self._ar_overlay)
+
+        # Animated glowing neon S-wave at bottom edge of hero banner
+        self._wave_overlay = AnimatedNeonWaveOverlay(
+            wave_y_ratio=0.45,
+            size_hint=(1, None),
+            height=dp(36),
+            pos_hint={"x": 0, "y": 0.0},
+        )
+        hero_box.add_widget(self._wave_overlay)
+
+        # Quick Voice Mic button
         mic_btn = MDIconButton(
             icon="microphone",
             style="filled",
@@ -144,28 +199,29 @@ class LoginScreen(VisionMateBaseScreen):
             theme_icon_color="Custom",
             icon_color=theme.TEXT_DARK,
             size_hint=(None, None),
-            size=(dp(42), dp(42)),
-            pos_hint={"x": 0.04, "top": 0.97},
+            size=(dp(40), dp(40)),
+            pos_hint={"x": 0.04, "top": 0.93},
         )
         mic_btn.bind(on_release=lambda *_: self.trigger_quick_voice())
-        root.add_widget(mic_btn)
+        hero_box.add_widget(mic_btn)
+        page.add_widget(hero_box)
 
-        # Single-page foreground layout (no ScrollView)
-        body = BoxLayout(
+        # Center VisionMate Logo Badge + Tagline
+        content = BoxLayout(
             orientation="vertical",
-            spacing=dp(8),
-            padding=(dp(16), dp(132), dp(16), dp(12)),
-            size_hint=(1, 1),
+            spacing=dp(6),
+            padding=(dp(16), dp(0), dp(16), dp(6)),
+            size_hint_y=None,
         )
+        content.bind(minimum_height=content.setter("height"))
 
-        # Brand identity section with circular glowing badge
-        brand_row = BoxLayout(orientation="vertical", spacing=dp(2), size_hint_y=None, height=dp(86))
+        brand_row = BoxLayout(orientation="vertical", spacing=dp(1), size_hint_y=None, height=dp(80))
         eye_badge = MDCard(
             style="filled",
             theme_bg_color="Custom",
-            md_bg_color=(0.09, 0.05, 0.20, 0.95),
-            line_color=(0.68, 0.38, 1.0, 1.0),
-            line_width=1.5,
+            md_bg_color=(0.10, 0.05, 0.24, 0.98),
+            line_color=(0.72, 0.44, 1.0, 1.0),
+            line_width=1.6,
             radius=[dp(22)],
             size_hint=(None, None),
             size=(dp(44), dp(44)),
@@ -176,7 +232,7 @@ class LoginScreen(VisionMateBaseScreen):
             MDIcon(
                 icon="eye-outline",
                 theme_icon_color="Custom",
-                icon_color=(0.82, 0.62, 1.0, 1.0),
+                icon_color=(0.98, 0.80, 0.30, 1.0),
                 font_size=dp(24),
                 pos_hint={"center_x": 0.5, "center_y": 0.5},
             )
@@ -207,42 +263,128 @@ class LoginScreen(VisionMateBaseScreen):
                 height=dp(16),
             )
         )
-        body.add_widget(brand_row)
+        content.add_widget(brand_row)
 
-        # Glassmorphic form container
+        # VisionMate Access glass chip (matches reference Screenshot 1)
+        access_chip = MDCard(
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=(0.09, 0.07, 0.21, 0.94),
+            line_color=(0.30, 0.22, 0.55, 0.85),
+            line_width=1.0,
+            radius=[dp(14)],
+            orientation="horizontal",
+            padding=(dp(10), dp(6)),
+            spacing=dp(10),
+            size_hint_y=None,
+            height=dp(46),
+        )
+        shield_badge = MDCard(
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=(0.05, 0.14, 0.26, 1.0),
+            radius=[dp(10)],
+            size_hint=(None, None),
+            size=(dp(34), dp(34)),
+            pos_hint={"center_y": 0.5},
+        )
+        sw = FloatLayout(size_hint=(1, 1))
+        sw.add_widget(
+            MDIcon(
+                icon="shield-account",
+                theme_icon_color="Custom",
+                icon_color=theme.ACCENT_CYAN,
+                font_size=dp(20),
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            )
+        )
+        shield_badge.add_widget(sw)
+        access_chip.add_widget(shield_badge)
+        ac_txt = BoxLayout(orientation="vertical", spacing=dp(1), pos_hint={"center_y": 0.5})
+        ac_txt.add_widget(
+            MDLabel(
+                text="VisionMate Access",
+                theme_text_color="Custom",
+                text_color=theme.TEXT_PRIMARY,
+                bold=True,
+                font_style="Title",
+                role="small",
+                size_hint_y=None,
+                height=dp(18),
+            )
+        )
+        ac_txt.add_widget(
+            MDLabel(
+                text="Private offline profile or instant guest mode",
+                theme_text_color="Custom",
+                text_color=theme.TEXT_SECONDARY,
+                font_style="Body",
+                role="small",
+                size_hint_y=None,
+                height=dp(15),
+            )
+        )
+        access_chip.add_widget(ac_txt)
+        content.add_widget(access_chip)
+
+        # Sign In | Register Segmented Pill Bar
+        tab_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(44), spacing=dp(8))
+        self._login_tab_btn = make_button(
+            text="Sign In",
+            icon="login",
+            on_release=lambda *_: self._set_mode("login", announce=True),
+            bg_color=theme.ACCENT_CYAN,
+            text_color=theme.TEXT_DARK,
+            height_dp=42,
+            font_size_sp=14,
+            size_hint_x=0.5,
+        )
+        self._register_tab_btn = make_button(
+            text="Register",
+            icon="account-plus",
+            on_release=lambda *_: self._set_mode("register", announce=True),
+            bg_color=theme.BG_SURFACE,
+            text_color=theme.TEXT_PRIMARY,
+            height_dp=42,
+            font_size_sp=14,
+            size_hint_x=0.5,
+        )
+        tab_row.add_widget(self._login_tab_btn)
+        tab_row.add_widget(self._register_tab_btn)
+        content.add_widget(tab_row)
+
+        # Glassmorphic Auth Card
         self._card = MDCard(
             style="filled",
             theme_bg_color="Custom",
-            md_bg_color=(0.06, 0.05, 0.14, 0.90),
-            line_color=(0.35, 0.24, 0.58, 0.90),
-            line_width=1.1,
-            radius=[dp(20)],
+            md_bg_color=(0.08, 0.06, 0.18, 0.94),
+            line_color=(0.44, 0.25, 0.78, 0.88),
+            line_width=1.2,
+            radius=[dp(18)],
             orientation="vertical",
             padding=(dp(14), dp(12)),
-            spacing=dp(7),
+            spacing=dp(8),
             size_hint_y=None,
-            height=dp(298),
+            height=dp(306),
         )
         self._title_lbl = MDLabel(
-            text="Welcome Back",
-            halign="center",
+            text="Sign In to VisionMate",
             theme_text_color="Custom",
             text_color=theme.TEXT_PRIMARY,
             bold=True,
             font_style="Title",
             role="large",
             size_hint_y=None,
-            height=dp(24),
+            height=dp(26),
         )
         self._hint_lbl = MDLabel(
-            text="Sign in to continue using VisionMate",
-            halign="center",
+            text="Enter your profile name and 4+ character PIN or password.",
             theme_text_color="Custom",
             text_color=theme.TEXT_SECONDARY,
             font_style="Body",
             role="small",
             size_hint_y=None,
-            height=dp(18),
+            height=dp(20),
         )
         self._card.add_widget(self._title_lbl)
         self._card.add_widget(self._hint_lbl)
@@ -251,17 +393,30 @@ class LoginScreen(VisionMateBaseScreen):
             MDTextFieldHintText(text="Your Name (e.g. Sonali)"),
             mode="outlined",
             size_hint_y=None,
-            height=dp(50),
+            height=dp(52),
         )
+        pin_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(52), spacing=dp(4))
         self._pin_field = MDTextField(
             MDTextFieldHintText(text="PIN or Password (min 4 characters)"),
             mode="outlined",
             password=True,
+            size_hint_x=0.86,
             size_hint_y=None,
-            height=dp(50),
+            height=dp(52),
         )
+        self._pin_eye_btn = MDIconButton(
+            icon="eye-off",
+            theme_icon_color="Custom",
+            icon_color=theme.TEXT_SECONDARY,
+            size_hint=(None, None),
+            size=(dp(40), dp(40)),
+            pos_hint={"center_y": 0.5},
+        )
+        self._pin_eye_btn.bind(on_release=lambda *_: self._toggle_pin_visibility())
+        pin_row.add_widget(self._pin_field)
+        pin_row.add_widget(self._pin_eye_btn)
         self._card.add_widget(self._user_field)
-        self._card.add_widget(self._pin_field)
+        self._card.add_widget(pin_row)
 
         self._confirm_wrap = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(0), opacity=0)
         self._confirm_pin_field = MDTextField(
@@ -269,78 +424,87 @@ class LoginScreen(VisionMateBaseScreen):
             mode="outlined",
             password=True,
             size_hint_y=None,
-            height=dp(50),
+            height=dp(52),
         )
         self._confirm_wrap.add_widget(self._confirm_pin_field)
         self._confirm_wrap.disabled = True
         self._card.add_widget(self._confirm_wrap)
 
+        privacy_pill = MDCard(
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=(0.06, 0.14, 0.28, 0.88),
+            line_color=(0.20, 0.52, 0.84, 0.55),
+            line_width=1.0,
+            radius=[dp(10)],
+            padding=(dp(10), dp(4)),
+            size_hint_y=None,
+            height=dp(32),
+        )
         self._status_lbl = MDLabel(
             text="Stored privately on this device. No internet required.",
             halign="center",
             theme_text_color="Custom",
-            text_color=(0.80, 0.62, 1.0, 1.0),
+            text_color=theme.ACCENT_CYAN,
             bold=True,
             font_style="Body",
             role="small",
-            size_hint_y=None,
-            height=dp(20),
         )
-        self._card.add_widget(self._status_lbl)
+        privacy_pill.add_widget(self._status_lbl)
+        self._card.add_widget(privacy_pill)
 
         self._primary_btn = make_button(
-            text="Login",
+            text="Sign In Now",
             icon="login",
             on_release=lambda *_: self._submit_primary(),
-            bg_color=(0.45, 0.16, 0.88, 1.0),
+            bg_color=theme.ACCENT_VIOLET,
             text_color=(1.0, 1.0, 1.0, 1.0),
             height_dp=48,
         )
         self._primary_btn.radius = [dp(24)]
-        self._primary_btn.line_color = (0.78, 0.58, 1.0, 1.0)
+        self._primary_btn.line_color = theme.ACCENT_VIOLET_GLOW
         self._primary_btn.line_width = 1.5
         self._card.add_widget(self._primary_btn)
-        body.add_widget(self._card)
+        content.add_widget(self._card)
 
-        body.add_widget(
+        content.add_widget(
             MDLabel(
-                text="—  Or  —",
+                text="—  OR  —",
                 halign="center",
                 theme_text_color="Custom",
                 text_color=theme.TEXT_SECONDARY,
                 font_style="Label",
                 role="medium",
                 size_hint_y=None,
-                height=dp(16),
+                height=dp(18),
             )
         )
 
-        alt_row = BoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(46))
-        alt_row.add_widget(
-            make_button(
-                text="Google",
-                icon="google",
-                on_release=lambda *_: self._handle_google(),
-                bg_color=(0.96, 0.96, 0.98, 1.0),
-                text_color=theme.TEXT_DARK,
-                height_dp=46,
-                font_size_sp=15,
-                size_hint_x=0.5,
-            )
+        google_btn = make_button(
+            text="Continue with Google",
+            icon="google",
+            on_release=lambda *_: self._handle_google(),
+            bg_color=(0.10, 0.09, 0.22, 0.96),
+            text_color=theme.TEXT_PRIMARY,
+            height_dp=46,
+            font_size_sp=15,
         )
-        alt_row.add_widget(
-            make_button(
-                text="Guest Mode",
-                icon="account-check",
-                on_release=lambda *_: self._handle_guest(),
-                bg_color=theme.ACCENT_AMBER,
-                text_color=theme.TEXT_DARK,
-                height_dp=46,
-                font_size_sp=15,
-                size_hint_x=0.5,
-            )
+        google_btn.radius = [dp(22)]
+        google_btn.line_color = (0.32, 0.26, 0.56, 0.9)
+        google_btn.line_width = 1.1
+        content.add_widget(google_btn)
+
+        guest_btn = make_button(
+            text="Continue in Accessible Guest Mode",
+            icon="account-check",
+            on_release=lambda *_: self._handle_guest(),
+            bg_color=theme.ACCENT_AMBER,
+            text_color=theme.TEXT_DARK,
+            height_dp=48,
+            font_size_sp=15,
         )
-        body.add_widget(alt_row)
+        guest_btn.radius = [dp(24)]
+        content.add_widget(guest_btn)
 
         switch_card = MDCard(
             style="filled",
@@ -349,7 +513,9 @@ class LoginScreen(VisionMateBaseScreen):
             size_hint_y=None,
             height=dp(26),
         )
-        switch_card.bind(on_release=lambda *_: self._set_mode("register" if self._mode == "login" else "login", announce=True))
+        switch_card.bind(
+            on_release=lambda *_: self._set_mode("register" if self._mode == "login" else "login", announce=True)
+        )
         self._switch_mode_lbl = MDLabel(
             text="Don't have an account? [color=#A855F7][b]Sign Up[/b][/color]",
             markup=True,
@@ -360,15 +526,16 @@ class LoginScreen(VisionMateBaseScreen):
             role="medium",
         )
         switch_card.add_widget(self._switch_mode_lbl)
-        body.add_widget(switch_card)
+        content.add_widget(switch_card)
 
-        root.add_widget(body)
-        self.add_widget(root)
+        page.add_widget(content)
+        scroll.add_widget(page)
+        self.add_widget(scroll)
 
     def _style_tab(self, btn, active: bool) -> None:
         if btn is None:
             return
-        btn.md_bg_color = theme.ACCENT_CYAN if active else theme.BG_SURFACE_ALT
+        btn.md_bg_color = theme.ACCENT_CYAN if active else theme.BG_SURFACE
         fg = theme.TEXT_DARK if active else theme.TEXT_PRIMARY
         lbl = getattr(btn, "_vm_text_label", None)
         ico = getattr(btn, "_vm_icon_widget", None)
@@ -383,27 +550,31 @@ class LoginScreen(VisionMateBaseScreen):
         self._style_tab(self._login_tab_btn, active=not is_reg)
         self._style_tab(self._register_tab_btn, active=is_reg)
         if self._title_lbl:
-            self._title_lbl.text = "Create Account" if is_reg else "Welcome Back"
+            self._title_lbl.text = "Create Local Profile" if is_reg else "Sign In to VisionMate"
         if self._hint_lbl:
             self._hint_lbl.text = (
-                "Choose a name (2+ chars) and PIN/password (4+ chars)"
+                "Choose a name (2+ chars) and PIN/password (4+ chars)."
                 if is_reg
-                else "Sign in to continue using VisionMate"
+                else "Enter your profile name and 4+ character PIN or password."
             )
         if self._confirm_wrap:
-            self._confirm_wrap.height = dp(52) if is_reg else dp(0)
+            self._confirm_wrap.height = dp(54) if is_reg else dp(0)
             self._confirm_wrap.opacity = 1 if is_reg else 0
             self._confirm_wrap.disabled = not is_reg
         if self._card:
-            self._card.height = dp(356) if is_reg else dp(298)
+            self._card.height = dp(368) if is_reg else dp(306)
         if self._primary_btn:
-            self._primary_btn.md_bg_color = theme.STATUS_SAFE if is_reg else (0.45, 0.16, 0.88, 1.0)
+            self._primary_btn.md_bg_color = theme.STATUS_SAFE if is_reg else theme.ACCENT_VIOLET
+            self._primary_btn.line_color = theme.STATUS_SAFE if is_reg else theme.ACCENT_VIOLET_GLOW
             lbl = getattr(self._primary_btn, "_vm_text_label", None)
             ico = getattr(self._primary_btn, "_vm_icon_widget", None)
+            fg = theme.TEXT_DARK if is_reg else (1.0, 1.0, 1.0, 1.0)
             if lbl is not None:
-                lbl.text = "Create Account" if is_reg else "Login"
+                lbl.text = "Create Account & Enter" if is_reg else "Sign In Now"
+                lbl.text_color = fg
             if ico is not None:
                 ico.icon = "account-plus" if is_reg else "login"
+                ico.icon_color = fg
         if self._switch_mode_lbl:
             self._switch_mode_lbl.text = (
                 "Already have an account? [color=#A855F7][b]Sign In[/b][/color]"
@@ -412,11 +583,11 @@ class LoginScreen(VisionMateBaseScreen):
             )
         if self._status_lbl:
             self._status_lbl.text = (
-                "Fill details above, then tap Create Account."
+                "Fill details above, then tap Create Account & Enter."
                 if is_reg
                 else "Stored privately on this device. No internet required."
             )
-            self._status_lbl.text_color = (0.75, 0.52, 1.0, 1.0)
+            self._status_lbl.text_color = theme.ACCENT_CYAN
         if announce:
             self.coordinator.speak(
                 "Create account mode. Enter your name, a 4-character PIN, confirm PIN, then tap Create Account."
@@ -442,7 +613,12 @@ class LoginScreen(VisionMateBaseScreen):
         if self._confirm_pin_field:
             self._confirm_pin_field.text = ""
         self._set_mode("login", announce=False)
+        self._start_animations()
         super().on_enter(*_args)
+
+    def on_leave(self, *_args) -> None:
+        self._stop_animations()
+        super().on_leave(*_args)
 
     def _handle_login(self) -> None:
         name = self._user_field.text if self._user_field else ""

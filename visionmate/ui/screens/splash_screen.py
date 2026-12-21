@@ -1,11 +1,14 @@
-"""Screen 1: Branded Splash Screen with custom vector eye-sonar logo."""
+"""Screen 1: Branded Splash Screen with animated neon sonar halo and VisionMate logo."""
 
 from __future__ import annotations
+
+import math
 
 from kivy.clock import Clock
 from kivy.graphics import Color, Ellipse, Line
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.image import Image
 from kivy.uix.widget import Widget
 from kivymd.uix.card import MDCard
@@ -20,23 +23,43 @@ from visionmate.voice import SpeechPriority
 
 class _VisionLogoWidget(Widget):
     def __init__(self, **kwargs) -> None:
-        super().__init__(size_hint=(None, None), size=(dp(140), dp(140)), **kwargs)
+        super().__init__(size_hint=(None, None), size=(dp(186), dp(186)), **kwargs)
+        self._phase = 0.0
+        self._event = None
         self.bind(pos=self._redraw, size=self._redraw)
+
+    def start(self) -> None:
+        if self._event is None:
+            self._event = Clock.schedule_interval(self._tick, 1.0 / 24.0)
+        self._redraw()
+
+    def stop(self) -> None:
+        if self._event is not None:
+            self._event.cancel()
+            self._event = None
+
+    def _tick(self, dt: float) -> None:
+        if self.get_root_window() is None:
+            self.stop()
+            return
+        self._phase = (self._phase + dt * 2.2) % (math.tau * 4.0)
+        self._redraw()
 
     def _redraw(self, *_args) -> None:
         self.canvas.clear()
         cx, cy = self.center_x, self.center_y
+        p = self._phase
+        r_outer = dp(82) + dp(7) * math.sin(p)
+        r_mid = dp(68) + dp(4) * math.cos(p * 1.3)
         with self.canvas:
-            Color(*theme.ACCENT_CYAN[:3], 0.18)
-            Ellipse(pos=(cx - dp(66), cy - dp(66)), size=(dp(132), dp(132)))
-            Color(*theme.ACCENT_CYAN)
-            Line(circle=(cx, cy, dp(56)), width=2.4)
-            Color(*theme.ACCENT_AMBER)
-            Line(circle=(cx, cy, dp(36)), width=2.2)
-            Color(*theme.ACCENT_CYAN)
-            Ellipse(pos=(cx - dp(16), cy - dp(16)), size=(dp(32), dp(32)))
-            Color(*theme.TEXT_PRIMARY)
-            Ellipse(pos=(cx - dp(6), cy - dp(6)), size=(dp(12), dp(12)))
+            Color(0.48, 0.22, 0.96, 0.14 + 0.06 * math.sin(p))
+            Ellipse(pos=(cx - r_outer, cy - r_outer), size=(r_outer * 2, r_outer * 2))
+            Color(0.66, 0.35, 0.98, 0.55)
+            Line(circle=(cx, cy, r_outer), width=dp(1.6))
+            Color(*theme.ACCENT_CYAN[:3], 0.65)
+            Line(circle=(cx, cy, r_mid), width=dp(1.8))
+            Color(*theme.ACCENT_AMBER[:3], 0.70)
+            Line(circle=(cx, cy, dp(52)), width=dp(1.4))
 
 
 class SplashScreen(VisionMateBaseScreen):
@@ -45,46 +68,54 @@ class SplashScreen(VisionMateBaseScreen):
     def __init__(self, coordinator, app_ref, **kwargs) -> None:
         super().__init__(coordinator, app_ref, **kwargs)
         self._auto_event = None
+        self._halo: _VisionLogoWidget | None = None
 
     def build_ui(self) -> None:
         root = BoxLayout(
             orientation="vertical",
             padding=dp(28),
-            spacing=dp(22),
+            spacing=dp(18),
         )
-        root.add_widget(Widget(size_hint_y=0.25))
+        root.add_widget(Widget(size_hint_y=0.18))
 
-        logo_wrap = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(160))
+        logo_wrap = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(196))
         logo_wrap.add_widget(Widget())
+
+        center_box = FloatLayout(size_hint=(None, None), size=(dp(196), dp(196)))
+        self._halo = _VisionLogoWidget(pos_hint={"center_x": 0.5, "center_y": 0.5})
+        center_box.add_widget(self._halo)
+
         icon_path = get_asset_path("icons", "app_icon.png")
         if icon_path.exists():
             logo_card = MDCard(
                 style="filled",
                 theme_bg_color="Custom",
-                md_bg_color=(0.043, 0.075, 0.125, 1),
+                md_bg_color=(0.08, 0.05, 0.19, 0.96),
+                line_color=(0.66, 0.35, 0.98, 0.9),
+                line_width=1.8,
                 radius=[dp(30)],
-                padding=dp(6),
+                padding=dp(8),
                 size_hint=(None, None),
-                size=(dp(156), dp(156)),
+                size=(dp(124), dp(124)),
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
             )
             logo_card.add_widget(Image(source=str(icon_path), fit_mode="contain"))
-            logo_wrap.add_widget(logo_card)
-        else:
-            logo_wrap.add_widget(_VisionLogoWidget())
+            center_box.add_widget(logo_card)
+
+        logo_wrap.add_widget(center_box)
         logo_wrap.add_widget(Widget())
         root.add_widget(logo_wrap)
 
         root.add_widget(
             MDLabel(
-                text=APP_NAME,
+                text="[color=#FFFFFF]Vision[/color][color=#A855F7]Mate[/color]",
+                markup=True,
                 halign="center",
-                theme_text_color="Custom",
-                text_color=theme.TEXT_PRIMARY,
                 bold=True,
                 font_style="Display",
                 role="small",
                 size_hint_y=None,
-                height=dp(56),
+                height=dp(54),
             )
         )
         root.add_widget(
@@ -96,7 +127,7 @@ class SplashScreen(VisionMateBaseScreen):
                 font_style="Title",
                 role="medium",
                 size_hint_y=None,
-                height=dp(36),
+                height=dp(34),
             )
         )
         root.add_widget(
@@ -108,24 +139,30 @@ class SplashScreen(VisionMateBaseScreen):
                 font_style="Body",
                 role="large",
                 size_hint_y=None,
-                height=dp(56),
+                height=dp(52),
             )
         )
 
-        root.add_widget(Widget(size_hint_y=0.20))
-        root.add_widget(
-            make_button(
-                text="Continue",
-                icon="arrow-right",
-                on_release=lambda *_: self._advance(),
-                bg_color=theme.ACCENT_AMBER,
-                text_color=theme.TEXT_DARK,
-                height_dp=56,
-            )
+        root.add_widget(Widget(size_hint_y=0.18))
+        btn = make_button(
+            text="Tap to Continue",
+            icon="arrow-right",
+            on_release=lambda *_: self._advance(),
+            bg_color=theme.ACCENT_VIOLET,
+            text_color=(1.0, 1.0, 1.0, 1.0),
+            height_dp=56,
         )
+        btn.radius = [dp(28)]
+        btn.line_color = theme.ACCENT_VIOLET_GLOW
+        btn.line_width = 1.6
+        root.add_widget(btn)
         self.add_widget(root)
 
     def on_enter(self, *_args) -> None:
+        if self._backdrop is not None:
+            self._backdrop.start()
+        if self._halo is not None:
+            self._halo.start()
         self.coordinator.audio_cues.play("ready")
         self.coordinator.speak(
             f"Welcome to {APP_NAME}. {APP_TAGLINE}",
@@ -134,6 +171,9 @@ class SplashScreen(VisionMateBaseScreen):
         self._auto_event = Clock.schedule_once(lambda _dt: self._advance(), 2.2)
 
     def on_leave(self, *_args) -> None:
+        if self._halo is not None:
+            self._halo.stop()
+        super().on_leave(*_args)
         if self._auto_event is not None:
             self._auto_event.cancel()
             self._auto_event = None

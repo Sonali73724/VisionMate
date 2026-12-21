@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from kivy.animation import Animation
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.floatlayout import FloatLayout
@@ -17,8 +18,16 @@ from kivymd.uix.label import MDIcon, MDLabel
 from kivymd.uix.selectioncontrol import MDSwitch
 
 from visionmate.core.haptics import HapticPattern
+from visionmate.core.platform_utils import get_asset_path
 from visionmate.ui import theme
-from visionmate.ui.widgets import AccessibleCard, VisionMateBaseScreen
+from visionmate.ui.widgets import (
+    AccessibleCard,
+    AnimatedARScanOverlay,
+    AnimatedNeonWaveOverlay,
+    AnimatedVioletBackdrop,
+    CircularAvatar,
+    VisionMateBaseScreen,
+)
 from visionmate.voice import SpeechPriority
 
 
@@ -35,6 +44,12 @@ class HomeDashboardScreen(VisionMateBaseScreen):
         self._profile_lang_lbl: MDLabel | None = None
         self._voice_switch: MDSwitch | None = None
         self._haptic_switch: MDSwitch | None = None
+        self._landing_hero_img: Image | None = None
+        self._landing_ar: AnimatedARScanOverlay | None = None
+        self._landing_pills: list[tuple[MDCard, float]] = []
+        self._continue_btn: MDCard | None = None
+        self._profile_wave: AnimatedNeonWaveOverlay | None = None
+        self._dash_backdrop: AnimatedVioletBackdrop | None = None
 
     def build_ui(self) -> None:
         self._view_sm = ScreenManager(transition=NoTransition())
@@ -105,36 +120,81 @@ class HomeDashboardScreen(VisionMateBaseScreen):
     def _build_landing_view(self) -> FloatLayout:
         canvas_root = FloatLayout()
 
-        hero_path = Path(__file__).resolve().parents[3] / "assets" / "icons" / "home_hero.jpg"
+        hero_path = get_asset_path("icons", "home_hero.jpg")
         if hero_path.exists():
-            canvas_root.add_widget(
-                Image(
-                    source=str(hero_path),
-                    fit_mode="cover",
-                    size_hint=(1, 1),
-                    pos_hint={"x": 0, "y": 0},
-                )
+            self._landing_hero_img = Image(
+                source=str(hero_path),
+                fit_mode="cover",
+                size_hint=(1.04, 1.04),
+                pos_hint={"x": 0.0, "y": 0.0},
             )
+            canvas_root.add_widget(self._landing_hero_img)
+
+        # Top & bottom midnight-violet scrim bands so typography stays sharp & high contrast
+        canvas_root.add_widget(
+            MDCard(
+                style="filled",
+                theme_bg_color="Custom",
+                md_bg_color=(0.04, 0.02, 0.12, 0.68),
+                radius=[0],
+                size_hint=(1, 0.25),
+                pos_hint={"x": 0, "top": 1.0},
+            )
+        )
+        canvas_root.add_widget(
+            MDCard(
+                style="filled",
+                theme_bg_color="Custom",
+                md_bg_color=(0.03, 0.02, 0.10, 0.74),
+                radius=[0],
+                size_hint=(1, 0.26),
+                pos_hint={"x": 0, "y": 0.0},
+            )
+        )
+
+        # Animated AR scan reticle, sweeping laser, and leader connectors over hero scene
+        self._landing_ar = AnimatedARScanOverlay(
+            reticle_center=(0.43, 0.56),
+            reticle_size=(0.24, 0.20),
+            nodes=((0.44, 0.65), (0.52, 0.53), (0.48, 0.41)),
+            targets=((0.58, 0.65), (0.58, 0.52), (0.58, 0.39)),
+            size_hint=(1, 1),
+            pos_hint={"x": 0, "y": 0},
+        )
+        canvas_root.add_widget(self._landing_ar)
 
         # Top brand header overlay
         brand_box = BoxLayout(
             orientation="vertical",
             spacing=dp(4),
             size_hint=(1, None),
-            height=dp(140),
-            padding=(dp(20), dp(18), dp(20), 0),
+            height=dp(146),
+            padding=(dp(20), dp(14), dp(20), 0),
             pos_hint={"top": 1.0, "center_x": 0.5},
         )
-        brand_box.add_widget(
+        eye_badge = MDCard(
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=(0.10, 0.05, 0.24, 0.94),
+            line_color=(0.70, 0.42, 1.0, 1.0),
+            line_width=1.5,
+            radius=[dp(22)],
+            size_hint=(None, None),
+            size=(dp(44), dp(44)),
+            pos_hint={"center_x": 0.5},
+        )
+        ew = FloatLayout(size_hint=(1, 1))
+        ew.add_widget(
             MDIcon(
                 icon="eye-outline",
                 theme_icon_color="Custom",
-                icon_color=(0.94, 0.92, 1.0, 1.0),
-                font_size=dp(42),
-                halign="center",
-                pos_hint={"center_x": 0.5},
+                icon_color=(0.98, 0.80, 0.30, 1.0),
+                font_size=dp(24),
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
             )
         )
+        eye_badge.add_widget(ew)
+        brand_box.add_widget(eye_badge)
         brand_box.add_widget(
             MDLabel(
                 text="[color=#FFFFFF]Vision[/color][color=#A855F7]Mate[/color]",
@@ -144,7 +204,7 @@ class HomeDashboardScreen(VisionMateBaseScreen):
                 font_style="Headline",
                 role="large",
                 size_hint_y=None,
-                height=dp(40),
+                height=dp(38),
             )
         )
         brand_box.add_widget(
@@ -161,22 +221,22 @@ class HomeDashboardScreen(VisionMateBaseScreen):
         )
         canvas_root.add_widget(brand_box)
 
-        # Floating AR detection callouts matching reference Image 1
-        canvas_root.add_widget(
-            self._make_ar_callout("bus", "Bus Stop", "12 m", {"right": 0.93, "top": 0.68})
-        )
-        canvas_root.add_widget(
-            self._make_ar_callout("seat", "Bench", "5 m", {"right": 0.93, "top": 0.55})
-        )
-        canvas_root.add_widget(
-            self._make_ar_callout("stairs", "Stairs", "8 m", {"right": 0.93, "top": 0.42})
-        )
+        # Floating AR detection callouts matching reference Image 3 (with gentle float animation)
+        self._landing_pills.clear()
+        for ic, lbl, dist, top_y in (
+            ("bus", "Bus Stop", "12 m", 0.68),
+            ("seat", "Bench", "5 m", 0.55),
+            ("stairs", "Stairs", "8 m", 0.42),
+        ):
+            pill = self._make_ar_callout(ic, lbl, dist, {"right": 0.94, "top": top_y})
+            self._landing_pills.append((pill, top_y))
+            canvas_root.add_widget(pill)
 
         # Glowing purple "Tap to Continue ->" pill button
         continue_btn = MDCard(
             style="filled",
             theme_bg_color="Custom",
-            md_bg_color=(0.45, 0.16, 0.88, 0.95),
+            md_bg_color=(0.45, 0.16, 0.88, 0.96),
             line_color=(0.78, 0.58, 1.0, 1.0),
             line_width=1.8,
             radius=[dp(28)],
@@ -187,6 +247,7 @@ class HomeDashboardScreen(VisionMateBaseScreen):
             height=dp(58),
             pos_hint={"center_x": 0.5, "y": 0.13},
         )
+        self._continue_btn = continue_btn
         continue_btn.bind(on_release=lambda *_: self._show_dashboard())
         continue_btn.add_widget(
             MDIcon(
@@ -349,42 +410,76 @@ class HomeDashboardScreen(VisionMateBaseScreen):
             )
         )
 
-        # Purple-tinted Profile Hero Card
+        # Purple-tinted Profile Hero Card with real circular avatar & animated neon wave
         hero = MDCard(
             style="filled",
             theme_bg_color="Custom",
-            md_bg_color=(0.13, 0.08, 0.26, 0.95),
-            line_color=(0.45, 0.24, 0.78, 0.8),
-            line_width=1.2,
+            md_bg_color=(0.12, 0.06, 0.25, 0.96),
+            line_color=(0.56, 0.30, 0.94, 0.9),
+            line_width=1.4,
             radius=[dp(18)],
+            size_hint_y=None,
+            height=dp(116),
+        )
+        hero_float = FloatLayout(size_hint=(1, 1))
+        self._profile_wave = AnimatedNeonWaveOverlay(
+            wave_y_ratio=0.18,
+            size_hint=(1, None),
+            height=dp(32),
+            pos_hint={"x": 0, "y": 0},
+        )
+        hero_float.add_widget(self._profile_wave)
+        hero_float.add_widget(
+            MDIcon(
+                icon="walk",
+                theme_icon_color="Custom",
+                icon_color=(0.66, 0.35, 0.98, 0.34),
+                font_size=dp(68),
+                pos_hint={"right": 0.96, "center_y": 0.5},
+            )
+        )
+        hero_row = BoxLayout(
             orientation="horizontal",
             padding=dp(14),
             spacing=dp(14),
-            size_hint_y=None,
-            height=dp(106),
+            size_hint=(1, 1),
+            pos_hint={"x": 0, "y": 0},
         )
-        avatar_ring = MDCard(
-            style="filled",
-            theme_bg_color="Custom",
-            md_bg_color=(0.06, 0.05, 0.14, 1.0),
-            line_color=(0.66, 0.35, 0.98, 1.0),
-            line_width=1.8,
-            radius=[dp(38)],
-            size_hint=(None, None),
-            size=(dp(76), dp(76)),
-            pos_hint={"center_y": 0.5},
-            padding=dp(4),
-        )
-        avatar_ring.add_widget(
-            MDIcon(
-                icon="account-circle",
-                theme_icon_color="Custom",
-                icon_color=(0.86, 0.82, 0.98, 1.0),
-                font_size=dp(62),
+        avatar_path = get_asset_path("images", "profile_avatar.jpg")
+        if not avatar_path.exists():
+            avatar_path = get_asset_path("icons", "home_hero.jpg")
+        avatar_box = FloatLayout(size_hint=(None, None), size=(dp(78), dp(78)), pos_hint={"center_y": 0.5})
+        avatar_box.add_widget(
+            CircularAvatar(
+                image_path=str(avatar_path) if avatar_path.exists() else "",
+                size_dp=72,
                 pos_hint={"center_x": 0.5, "center_y": 0.5},
             )
         )
-        hero.add_widget(avatar_ring)
+        cam_badge = MDCard(
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=(0.94, 0.94, 0.98, 1.0),
+            line_color=(0.48, 0.22, 0.96, 1.0),
+            line_width=1.2,
+            radius=[dp(12)],
+            size_hint=(None, None),
+            size=(dp(24), dp(24)),
+            pos_hint={"right": 0.98, "y": 0.02},
+        )
+        cam_wrap = FloatLayout(size_hint=(1, 1))
+        cam_wrap.add_widget(
+            MDIcon(
+                icon="camera",
+                theme_icon_color="Custom",
+                icon_color=theme.TEXT_DARK,
+                font_size=dp(14),
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            )
+        )
+        cam_badge.add_widget(cam_wrap)
+        avatar_box.add_widget(cam_badge)
+        hero_row.add_widget(avatar_box)
 
         hero_info = BoxLayout(orientation="vertical", spacing=dp(4), pos_hint={"center_y": 0.5})
         self._profile_name_lbl = MDLabel(
@@ -443,7 +538,9 @@ class HomeDashboardScreen(VisionMateBaseScreen):
             )
         )
         hero_info.add_widget(badge)
-        hero.add_widget(hero_info)
+        hero_row.add_widget(hero_info)
+        hero_float.add_widget(hero_row)
+        hero.add_widget(hero_float)
         body.add_widget(hero)
 
         # Account details card (Name & PIN/Password)
@@ -809,7 +906,7 @@ class HomeDashboardScreen(VisionMateBaseScreen):
 
     def _build_dashboard_view(self) -> FloatLayout:
         wrapper = FloatLayout()
-        hero_path = Path(__file__).resolve().parents[3] / "assets" / "icons" / "home_hero.jpg"
+        hero_path = get_asset_path("icons", "home_hero.jpg")
         if hero_path.exists():
             wrapper.add_widget(
                 Image(
@@ -823,12 +920,15 @@ class HomeDashboardScreen(VisionMateBaseScreen):
                 MDCard(
                     style="filled",
                     theme_bg_color="Custom",
-                    md_bg_color=(0.04, 0.05, 0.12, 0.82),
+                    md_bg_color=(0.04, 0.03, 0.11, 0.80),
                     radius=[0],
                     size_hint=(1, 1),
                     pos_hint={"x": 0, "y": 0},
                 )
             )
+        self._dash_backdrop = AnimatedVioletBackdrop(size_hint=(1, 1))
+        self._dash_backdrop.opacity = 0.65
+        wrapper.add_widget(self._dash_backdrop)
 
         root = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10), size_hint=(1, 1))
         header = self.build_header("VisionMate", show_back=False, show_mic=True)
@@ -945,21 +1045,71 @@ class HomeDashboardScreen(VisionMateBaseScreen):
         nav_bar.add_widget(_item("cog-outline", "Setting", active_tab == "setting", lambda: self.go_to("settings")))
         return nav_bar
 
+    def _start_view_animations(self, active_view: str) -> None:
+        self._stop_all_animations()
+        if active_view == "landing":
+            if self._landing_hero_img is not None:
+                anim = (
+                    Animation(pos_hint={"x": -0.04, "y": -0.02}, size_hint=(1.08, 1.08), duration=7.5, t="in_out_sine")
+                    + Animation(pos_hint={"x": 0.0, "y": 0.0}, size_hint=(1.02, 1.02), duration=7.5, t="in_out_sine")
+                )
+                anim.repeat = True
+                anim.start(self._landing_hero_img)
+            if self._landing_ar is not None:
+                self._landing_ar.start()
+            for idx, (pill, base_top) in enumerate(self._landing_pills):
+                bob = (
+                    Animation(pos_hint={"right": 0.94, "top": base_top + 0.012}, duration=1.8 + idx * 0.25, t="in_out_sine")
+                    + Animation(pos_hint={"right": 0.94, "top": base_top - 0.008}, duration=1.8 + idx * 0.25, t="in_out_sine")
+                )
+                bob.repeat = True
+                bob.start(pill)
+            if self._continue_btn is not None:
+                glow = (
+                    Animation(md_bg_color=(0.56, 0.22, 0.96, 0.98), duration=1.3, t="in_out_sine")
+                    + Animation(md_bg_color=(0.42, 0.14, 0.84, 0.94), duration=1.3, t="in_out_sine")
+                )
+                glow.repeat = True
+                glow.start(self._continue_btn)
+        elif active_view == "profile":
+            if self._profile_wave is not None:
+                self._profile_wave.start()
+        elif active_view == "dashboard":
+            if self._dash_backdrop is not None:
+                self._dash_backdrop.start()
+
+    def _stop_all_animations(self) -> None:
+        if self._landing_hero_img is not None:
+            Animation.cancel_all(self._landing_hero_img)
+        if self._landing_ar is not None:
+            self._landing_ar.stop()
+        for pill, _ in self._landing_pills:
+            Animation.cancel_all(pill)
+        if self._continue_btn is not None:
+            Animation.cancel_all(self._continue_btn)
+        if self._profile_wave is not None:
+            self._profile_wave.stop()
+        if self._dash_backdrop is not None:
+            self._dash_backdrop.stop()
+
     def _show_landing(self) -> None:
         self.coordinator.haptics.vibrate(HapticPattern.TAP)
         if self._view_sm is not None:
             self._view_sm.current = "landing"
+        self._start_view_animations("landing")
 
     def _show_dashboard(self) -> None:
         self.coordinator.haptics.vibrate(HapticPattern.TAP)
         if self._view_sm is not None:
             self._view_sm.current = "dashboard"
+        self._start_view_animations("dashboard")
 
     def _show_profile(self) -> None:
         self.coordinator.haptics.vibrate(HapticPattern.TAP)
         self._sync_profile_fields()
         if self._view_sm is not None:
             self._view_sm.current = "profile"
+        self._start_view_animations("profile")
 
     def _sync_profile_fields(self) -> None:
         s = self.coordinator.settings_mgr.settings
@@ -979,9 +1129,14 @@ class HomeDashboardScreen(VisionMateBaseScreen):
         if self._view_sm is not None:
             self._view_sm.current = "landing"
         self._sync_profile_fields()
+        self._start_view_animations("landing")
         user = self.coordinator.settings_mgr.settings.active_user or "Friend"
         self.set_status_message(f"Hello {user}. Say 'Hey Vision' or 'Speak' to enable Voice Assistant.")
         super().on_enter(*_args)
+
+    def on_leave(self, *_args) -> None:
+        self._stop_all_animations()
+        super().on_leave(*_args)
 
     def set_status_message(self, message: str) -> None:
         if self._welcome_lbl:

@@ -14,7 +14,7 @@ icon.filename = %(source.dir)s/assets/icons/app_icon.png
 icon.adaptive_foreground.filename = %(source.dir)s/assets/icons/icon_fg.png
 icon.adaptive_background.filename = %(source.dir)s/assets/icons/icon_bg.png
 presplash.filename = %(source.dir)s/assets/icons/presplash.png
-android.presplash_color = #0B1320
+android.presplash_color = #090716
 
 # Mobile-optimized Python dependencies (OpenCV DNN runs exported yolov8n.onnx natively)
 requirements = python3,kivy==2.3.1,kivymd==2.0.0,materialshapes,materialyoucolor,asynckivy,asyncgui,exceptiongroup,opencv,numpy,pillow,plyer,pyjnius,android,requests,urllib3,certifi,charset-normalizer,idna
