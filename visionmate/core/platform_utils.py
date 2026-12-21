@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import os
 from pathlib import Path
 from typing import Callable
+
+_ACTIVE_PICKER_CALLBACKS: set[object] = set()
 
 
 def is_android() -> bool:
@@ -154,15 +157,41 @@ def _save_square_profile_photo(src_path: Path, dest_path: Path, size: int = 512)
     from PIL import Image as PILImage, ImageOps
 
     dest_path.parent.mkdir(parents=True, exist_ok=True)
-    with PILImage.open(src_path) as im:
-        im = ImageOps.exif_transpose(im).convert("RGB")
-        w, h = im.size
-        side = min(w, h)
-        left = (w - side) // 2
-        top = (h - side) // 2
-        cropped = im.crop((left, top, left + side, top + side)).resize((size, size), PILImage.Resampling.LANCZOS)
-        cropped.save(dest_path, format="JPEG", quality=92)
-    return dest_path
+    try:
+        with PILImage.open(src_path) as im:
+            im = ImageOps.exif_transpose(im).convert("RGB")
+            w, h = im.size
+            side = min(w, h)
+            left = (w - side) // 2
+            top = (h - side) // 2
+            cropped = im.crop((left, top, left + side, top + side)).resize((size, size), PILImage.Resampling.LANCZOS)
+            cropped.save(dest_path, format="JPEG", quality=92)
+        return dest_path
+    except Exception:
+        if is_android():
+            # Fallback for Android-native formats (e.g. HEIC) via BitmapFactory
+            from jnius import autoclass  # type: ignore
+
+            BitmapFactory = autoclass("android.graphics.BitmapFactory")
+            Bitmap = autoclass("android.graphics.Bitmap")
+            CompressFormat = autoclass("android.graphics.Bitmap$CompressFormat")
+            FileOutputStream = autoclass("java.io.FileOutputStream")
+            bmp = BitmapFactory.decodeFile(str(src_path))
+            if bmp is not None:
+                bw, bh = int(bmp.getWidth()), int(bmp.getHeight())
+                side = min(bw, bh)
+                x0 = max(0, (bw - side) // 2)
+                y0 = max(0, (bh - side) // 2)
+                sq = Bitmap.createBitmap(bmp, x0, y0, side, side)
+                scaled = Bitmap.createScaledBitmap(sq, size, size, True)
+                fos = FileOutputStream(str(dest_path))
+                try:
+                    scaled.compress(CompressFormat.JPEG, 92, fos)
+                    fos.flush()
+                finally:
+                    fos.close()
+                return dest_path
+        raise
 
 
 def pick_profile_photo_async(
@@ -174,6 +203,7 @@ def pick_profile_photo_async(
     if is_android():
         def _launch_picker() -> None:
             import tempfile
+            import threading
             from android import activity  # type: ignore
             from jnius import autoclass  # type: ignore
 
@@ -187,52 +217,97 @@ def pick_profile_photo_async(
 
             req_code = 4098
 
-            def _on_result(request_code: int, _result_code: int, data) -> None:
+            def _on_result(request_code: int, result_code: int, data) -> None:
                 if request_code != req_code:
                     return
+                _ACTIVE_PICKER_CALLBACKS.discard(_on_result)
                 try:
                     activity.unbind(on_activity_result=_on_result)
                 except Exception:
                     pass
                 try:
-                    if data is None or data.getData() is None:
+                    # Android Activity.RESULT_CANCELED == 0
+                    if int(result_code) == 0 or data is None:
                         if on_error:
                             on_error("Photo selection cancelled.")
                         return
                     uri = data.getData()
+                    if uri is None:
+                        clip = data.getClipData()
+                        if clip is not None and int(clip.getItemCount()) > 0:
+                            uri = clip.getItemAt(0).getUri()
+                    if uri is None:
+                        if on_error:
+                            on_error("No photo returned by gallery.")
+                        return
+
                     stream = act.getContentResolver().openInputStream(uri)
                     if stream is None:
                         if on_error:
                             on_error("Unable to read selected image.")
                         return
-                    tmp_fd, tmp_name = tempfile.mkstemp(prefix="vm_avatar_", suffix=".img")
-                    os.close(tmp_fd)
-                    tmp_path = Path(tmp_name)
+
+                    # Read into JVM ByteArrayOutputStream using a true Java byte[] buffer
+                    # (PyJNIus bytearray arguments are copy-in only and stay zeroed on read!)
+                    ByteArrayOutputStream = autoclass("java.io.ByteArrayOutputStream")
+                    JavaArray = autoclass("java.lang.reflect.Array")
+                    JavaByte = autoclass("java.lang.Byte")
+                    Base64 = autoclass("android.util.Base64")
+                    baos = ByteArrayOutputStream()
+                    jbuf = JavaArray.newInstance(JavaByte.TYPE, 16384)
                     try:
-                        buf = bytearray(16384)
-                        with open(tmp_path, "wb") as out_f:
-                            while True:
-                                n = stream.read(buf)
-                                if n is None or int(n) <= 0:
-                                    break
-                                out_f.write(buf[: int(n)])
-                        stream.close()
-                        saved = _save_square_profile_photo(tmp_path, dest_path)
-                        on_selected(saved)
+                        while True:
+                            n = int(stream.read(jbuf))
+                            if n <= 0:
+                                break
+                            baos.write(jbuf, 0, n)
                     finally:
                         try:
-                            tmp_path.unlink(missing_ok=True)
+                            stream.close()
                         except Exception:
                             pass
+
+                    b64_str = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                    raw_bytes = base64.b64decode(b64_str) if b64_str else b""
+                    if not raw_bytes:
+                        if on_error:
+                            on_error("Selected image file was empty.")
+                        return
+
+                    def _process_bytes() -> None:
+                        tmp_fd, tmp_name = tempfile.mkstemp(prefix="vm_avatar_", suffix=".img")
+                        os.close(tmp_fd)
+                        tmp_path = Path(tmp_name)
+                        try:
+                            tmp_path.write_bytes(raw_bytes)
+                            saved = _save_square_profile_photo(tmp_path, dest_path)
+                            on_selected(saved)
+                        except Exception as inner_exc:
+                            if on_error:
+                                on_error(f"Could not process photo: {inner_exc}")
+                        finally:
+                            try:
+                                tmp_path.unlink(missing_ok=True)
+                            except Exception:
+                                pass
+
+                    threading.Thread(target=_process_bytes, name="VisionMatePhotoSave", daemon=True).start()
                 except Exception as exc:
                     if on_error:
                         on_error(f"Could not load photo: {exc}")
 
+            _ACTIVE_PICKER_CALLBACKS.add(_on_result)
             activity.bind(on_activity_result=_on_result)
             intent = Intent(Intent.ACTION_GET_CONTENT)
             intent.setType("image/*")
             intent.addCategory(Intent.CATEGORY_OPENABLE)
-            act.startActivityForResult(Intent.createChooser(intent, "Select Profile Photo"), req_code)
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            try:
+                chooser = Intent.createChooser(intent, "Select Profile Photo")
+                chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                act.startActivityForResult(chooser, req_code)
+            except Exception:
+                act.startActivityForResult(intent, req_code)
 
         run_on_android_ui_thread(_launch_picker, wait=False)
         return

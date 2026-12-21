@@ -200,20 +200,20 @@ class SettingsScreen(VisionMateBaseScreen):
             line_width=1.4,
             radius=[dp(18)],
             size_hint_y=None,
-            height=dp(116),
+            height=dp(142),
         )
         hero_float = FloatLayout(size_hint=(1, 1))
         self._hero_wave = AnimatedNeonWaveOverlay(
-            wave_y_ratio=0.18,
+            wave_y_ratio=0.32,
             size_hint=(1, None),
-            height=dp(32),
+            height=dp(28),
             pos_hint={"x": 0, "y": 0},
         )
         hero_float.add_widget(self._hero_wave)
         hero_inner = BoxLayout(
             orientation="vertical",
-            padding=(dp(14), dp(12)),
-            spacing=dp(8),
+            padding=(dp(14), dp(12), dp(14), dp(34)),
+            spacing=dp(10),
             size_hint=(1, 1),
             pos_hint={"x": 0, "y": 0},
         )
@@ -294,13 +294,17 @@ class SettingsScreen(VisionMateBaseScreen):
             lang_row.add_widget(btn)
 
         self._wake_lbl = MDLabel(
-            text=f"Wake Word: '{s.wake_word.title()}' • 'Stop' to Disable",
+            text=f"Wake Word: '{s.wake_word.title()}'  |  'Stop'",
             theme_text_color="Custom",
             text_color=theme.ACCENT_AMBER,
             bold=True,
-            size_hint_y=None,
-            height=dp(24),
+            halign="left",
+            valign="top",
+            size_hint=(1, None),
+            height=dp(26),
         )
+        self._wake_lbl.bind(width=lambda inst, w: setattr(inst, "text_size", (max(dp(40), w), None)))
+        self._wake_lbl.bind(texture_size=lambda inst, ts: setattr(inst, "height", max(dp(24), ts[1] + dp(4))))
         wake_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(44), spacing=dp(6))
         self._wake_btns.clear()
         for w_label, w_val in (("Hey Vision", "hey vision"), ("VisionMate", "visionmate"), ("Speak", "speak")):
@@ -330,8 +334,8 @@ class SettingsScreen(VisionMateBaseScreen):
                     self._wake_lbl,
                     wake_row,
                 ],
-                height=348,
-                spacing=6,
+                height=None,
+                spacing=8,
             )
         )
 
@@ -348,40 +352,50 @@ class SettingsScreen(VisionMateBaseScreen):
         ]
         toggle_children: list = [self._section_header("cog", "Accessibility & Features")]
         for ic, key, label, sub, initial in toggles:
-            row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(44), spacing=dp(10))
+            row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(56), spacing=dp(10))
             row.add_widget(
                 MDIcon(
                     icon=ic,
                     theme_icon_color="Custom",
                     icon_color=theme.TEXT_SECONDARY,
                     font_size=dp(20),
+                    size_hint=(None, None),
+                    size=(dp(24), dp(24)),
                     pos_hint={"center_y": 0.5},
                 )
             )
-            txt = BoxLayout(orientation="vertical", spacing=dp(1), size_hint_y=None, height=dp(36), pos_hint={"center_y": 0.5})
-            txt.add_widget(
-                MDLabel(
-                    text=label,
-                    theme_text_color="Custom",
-                    text_color=theme.TEXT_PRIMARY,
-                    bold=True,
-                    font_style="Body",
-                    role="medium",
-                    size_hint_y=None,
-                    height=dp(19),
-                )
+            txt = BoxLayout(orientation="vertical", spacing=dp(3), size_hint_y=None, pos_hint={"center_y": 0.5})
+            txt.bind(minimum_height=txt.setter("height"))
+            t_lbl = MDLabel(
+                text=label,
+                theme_text_color="Custom",
+                text_color=theme.TEXT_PRIMARY,
+                bold=True,
+                font_style="Body",
+                role="medium",
+                halign="left",
+                valign="top",
+                size_hint=(1, None),
+                height=dp(22),
             )
-            txt.add_widget(
-                MDLabel(
-                    text=sub,
-                    theme_text_color="Custom",
-                    text_color=theme.TEXT_SECONDARY,
-                    font_style="Body",
-                    role="small",
-                    size_hint_y=None,
-                    height=dp(15),
-                )
+            t_lbl.bind(width=lambda inst, w: setattr(inst, "text_size", (max(dp(40), w), None)))
+            t_lbl.bind(texture_size=lambda inst, ts: setattr(inst, "height", max(dp(22), ts[1] + dp(2))))
+            txt.add_widget(t_lbl)
+            s_lbl = MDLabel(
+                text=sub,
+                theme_text_color="Custom",
+                text_color=theme.TEXT_SECONDARY,
+                font_style="Body",
+                role="small",
+                halign="left",
+                valign="top",
+                size_hint=(1, None),
+                height=dp(20),
             )
+            s_lbl.bind(width=lambda inst, w: setattr(inst, "text_size", (max(dp(40), w), None)))
+            s_lbl.bind(texture_size=lambda inst, ts: setattr(inst, "height", max(dp(18), ts[1] + dp(2))))
+            txt.add_widget(s_lbl)
+            txt.bind(height=lambda _inst, h, r=row: setattr(r, "height", max(dp(56), h + dp(10))))
             row.add_widget(txt)
             sw = MDSwitch(pos_hint={"center_y": 0.5})
             sw.active = initial
@@ -390,7 +404,7 @@ class SettingsScreen(VisionMateBaseScreen):
             row.add_widget(sw)
             toggle_children.append(row)
 
-        col.add_widget(self._glass_card(toggle_children, height=456, spacing=8))
+        col.add_widget(self._glass_card(toggle_children, height=None, spacing=10))
 
         # Camera & Currency Glass Card
         self._currency_lbl = MDLabel(
@@ -475,8 +489,8 @@ class SettingsScreen(VisionMateBaseScreen):
                     self._rot_lbl,
                     rot_row,
                 ],
-                height=282,
-                spacing=6,
+                height=None,
+                spacing=8,
             )
         )
 
@@ -521,7 +535,7 @@ class SettingsScreen(VisionMateBaseScreen):
                     erase_btn,
                     reset_btn,
                 ],
-                height=194,
+                height=None,
                 spacing=8,
             )
         )
@@ -689,7 +703,7 @@ class SettingsScreen(VisionMateBaseScreen):
         self.coordinator.settings_mgr.update(wake_word=value)
         self.coordinator.apply_settings_to_subsystems()
         if self._wake_lbl:
-            self._wake_lbl.text = f"Wake Word: '{label}' • 'Stop' to Disable"
+            self._wake_lbl.text = f"Wake Word: '{label}'  |  'Stop'"
         self._style_chip_group(self._wake_btns, value)
         self.coordinator.speak(
             f"Wake word set to {label}. Say {label} to enable Voice Assistant, or Stop to disable.",

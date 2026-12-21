@@ -96,12 +96,12 @@ class AccessibleCard(MDCard):
             theme_bg_color="Custom",
             md_bg_color=bg_color,
             radius=theme.CARD_RADIUS,
-            padding=dp(12),
-            spacing=dp(8),
+            padding=dp(10),
+            spacing=dp(6),
             orientation="vertical",
             ripple_behavior=False,
             size_hint_y=None,
-            height=dp(124),
+            height=dp(120),
             **kwargs,
         )
         self._on_activate = on_activate
@@ -110,16 +110,16 @@ class AccessibleCard(MDCard):
             self._border = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(18)), width=1.15)
         self.bind(pos=self._update_border, size=self._update_border)
 
-        top_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(42), spacing=dp(10))
+        top_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(46), spacing=dp(8))
         icon_badge = MDCard(
             style="filled",
             theme_bg_color="Custom",
             md_bg_color=(accent_color[0], accent_color[1], accent_color[2], 0.16),
             line_color=(accent_color[0], accent_color[1], accent_color[2], 0.55),
             line_width=1.0,
-            radius=[dp(12)],
+            radius=[dp(10)],
             size_hint=(None, None),
-            size=(dp(40), dp(40)),
+            size=(dp(34), dp(34)),
             pos_hint={"center_y": 0.5},
         )
         badge_wrap = FloatLayout(size_hint=(1, 1))
@@ -128,34 +128,38 @@ class AccessibleCard(MDCard):
                 icon=icon,
                 theme_icon_color="Custom",
                 icon_color=accent_color,
-                font_size=dp(24),
+                font_size=dp(20),
                 pos_hint={"center_x": 0.5, "center_y": 0.5},
             )
         )
         icon_badge.add_widget(badge_wrap)
         top_row.add_widget(icon_badge)
-        top_row.add_widget(
-            MDLabel(
-                text=title,
-                theme_text_color="Custom",
-                text_color=theme.TEXT_PRIMARY,
-                bold=True,
-                font_style="Title",
-                role="medium",
-                shorten=True,
-                pos_hint={"center_y": 0.5},
-            )
+        title_lbl = MDLabel(
+            text=title,
+            theme_text_color="Custom",
+            text_color=theme.TEXT_PRIMARY,
+            bold=True,
+            font_style="Title",
+            role="small",
+            shorten=False,
+            halign="left",
+            valign="center",
+            pos_hint={"center_y": 0.5},
         )
+        title_lbl.bind(width=lambda inst, w: setattr(inst, "text_size", (max(dp(40), w), None)))
+        top_row.add_widget(title_lbl)
         self.add_widget(top_row)
-        self.add_widget(
-            MDLabel(
-                text=subtitle,
-                theme_text_color="Custom",
-                text_color=theme.TEXT_SECONDARY,
-                font_style="Body",
-                role="small",
-            )
+        sub_lbl = MDLabel(
+            text=subtitle,
+            theme_text_color="Custom",
+            text_color=theme.TEXT_SECONDARY,
+            font_style="Body",
+            role="small",
+            halign="left",
+            valign="top",
         )
+        sub_lbl.bind(width=lambda inst, w: setattr(inst, "text_size", (max(dp(40), w), None)))
+        self.add_widget(sub_lbl)
 
     def _update_border(self, *_args) -> None:
         self._border.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(18))
@@ -444,6 +448,17 @@ class CircularAvatar(Widget):
                 self._texture = CoreImage(image_path, nocache=True).texture
             except Exception:
                 self._texture = None
+            if self._texture is None:
+                try:
+                    from PIL import Image as PILImage
+
+                    with PILImage.open(image_path) as im:
+                        rgb = im.convert("RGB").transpose(PILImage.Transpose.FLIP_TOP_BOTTOM)
+                        tex = Texture.create(size=rgb.size, colorfmt="rgb")
+                        tex.blit_buffer(rgb.tobytes(), colorfmt="rgb", bufferfmt="ubyte")
+                        self._texture = tex
+                except Exception:
+                    self._texture = None
         if redraw:
             self._redraw()
 

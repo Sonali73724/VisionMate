@@ -229,9 +229,10 @@ class CameraManager:
                 self._paused = False
                 self._frame_event.clear()
             pw, ph = cam_holder["res"]  # type: ignore[misc]
+            cw_deg = self._query_android_sensor_rotation(self.camera_index)
             self._thread = threading.Thread(
                 target=self._android_capture_loop,
-                args=(int(pw), int(ph), int(self.camera_index)),
+                args=(int(pw), int(ph), int(self.camera_index), int(cw_deg)),
                 name="VisionMateAndroidCamThread",
                 daemon=True,
             )
@@ -242,7 +243,44 @@ class CameraManager:
             logger.debug("Android native camera unavailable (%s).", exc)
             return False
 
-    def _android_capture_loop(self, pw: int, ph: int, cam_idx: int = 0) -> None:
+    @staticmethod
+    def _query_android_sensor_rotation(cam_idx: int) -> int:
+        """Compute exact clockwise rotation (0/90/180/270) from Android CameraInfo + Display rotation."""
+        fallback = 270 if int(cam_idx) == 1 else 90
+        try:
+            from jnius import autoclass  # type: ignore
+
+            Camera = autoclass("android.hardware.Camera")
+            CameraInfo = autoclass("android.hardware.Camera$CameraInfo")
+            info = CameraInfo()
+            Camera.getCameraInfo(int(cam_idx), info)
+            disp_deg = 0
+            try:
+                PythonActivity = autoclass("org.kivy.android.PythonActivity")
+                Surface = autoclass("android.view.Surface")
+                act = PythonActivity.mActivity
+                if act is not None:
+                    rot = int(act.getWindowManager().getDefaultDisplay().getRotation())
+                    disp_deg = {
+                        int(Surface.ROTATION_0): 0,
+                        int(Surface.ROTATION_90): 90,
+                        int(Surface.ROTATION_180): 180,
+                        int(Surface.ROTATION_270): 270,
+                    }.get(rot, 0)
+            except Exception:
+                disp_deg = 0
+            is_front = int(info.facing) == int(CameraInfo.CAMERA_FACING_FRONT)
+            if is_front:
+                cw_deg = (int(info.orientation) + disp_deg) % 360
+            else:
+                cw_deg = (int(info.orientation) - disp_deg + 360) % 360
+            return cw_deg if cw_deg in (0, 90, 180, 270) else fallback
+        except Exception:
+            return fallback
+
+    def _android_capture_loop(self, pw: int, ph: int, cam_idx: int = 0, cw_deg: int | None = None) -> None:
+        if cw_deg not in (0, 90, 180, 270):
+            cw_deg = 270 if cam_idx == 1 else 90
         while self._running:
             if self._paused or self._android_cam is None:
                 time.sleep(0.05)
@@ -263,12 +301,14 @@ class CameraManager:
                     if nv21_raw.size >= expected:
                         nv21 = nv21_raw[:expected].reshape((ph + ph // 2, pw))
                         bgr = cv2.cvtColor(nv21, cv2.COLOR_YUV2BGR_NV21)
-                        # Back camera (0) is 90 deg CW; Front camera (1) is 270 deg + mirrored
-                        if cam_idx == 1:
-                            bgr = cv2.rotate(bgr, cv2.ROTATE_90_COUNTERCLOCKWISE)
-                            bgr = cv2.flip(bgr, 1)
-                        else:
+                        # Rotate raw sensor NV21 clockwise to match natural upright portrait orientation;
+                        # horizontal mirroring stays explicitly controlled via settings.camera_mirror.
+                        if cw_deg == 90:
                             bgr = cv2.rotate(bgr, cv2.ROTATE_90_CLOCKWISE)
+                        elif cw_deg == 180:
+                            bgr = cv2.rotate(bgr, cv2.ROTATE_180)
+                        elif cw_deg == 270:
+                            bgr = cv2.rotate(bgr, cv2.ROTATE_90_COUNTERCLOCKWISE)
                         oriented = self._orient_frame(bgr)
                         with self._lock:
                             self._latest_frame = oriented
@@ -344,20 +384,28 @@ class CameraManager:
                 self._android_preview_cb = None
                 self._android_surface_tex = None
                 self._android_gl_tex_id = None
+                done = threading.Event()
+
+                def _release(_dt: float = 0.0) -> None:
+                    try:
+                        cam_ref.stop()
+                        if hasattr(cam_ref, "_release_camera"):
+                            cam_ref._release_camera()
+                    except Exception:
+                        pass
+                    finally:
+                        done.set()
+
                 try:
                     from kivy.clock import Clock  # type: ignore
 
-                    def _release(_dt: float) -> None:
-                        try:
-                            cam_ref.stop()
-                            if hasattr(cam_ref, "_release_camera"):
-                                cam_ref._release_camera()
-                        except Exception:
-                            pass
-
-                    Clock.schedule_once(_release, 0)
+                    if threading.current_thread() is threading.main_thread():
+                        _release()
+                    else:
+                        Clock.schedule_once(_release, 0)
+                        done.wait(timeout=1.5)
                 except Exception:
-                    pass
+                    _release()
             if self._cap is not None:
                 try:
                     self._cap.release()

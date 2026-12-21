@@ -54,6 +54,7 @@ class HomeDashboardScreen(VisionMateBaseScreen):
         self._continue_btn: MDCard | None = None
         self._profile_wave: AnimatedNeonWaveOverlay | None = None
         self._profile_avatar: CircularAvatar | None = None
+        self._profile_sub_lbl: MDLabel | None = None
         self._picking_photo: bool = False
         self._show_landing_next: bool = True
         self._show_profile_next: bool = False
@@ -430,13 +431,13 @@ class HomeDashboardScreen(VisionMateBaseScreen):
             line_width=1.4,
             radius=[dp(18)],
             size_hint_y=None,
-            height=dp(116),
+            height=dp(144),
         )
         hero_float = FloatLayout(size_hint=(1, 1))
         self._profile_wave = AnimatedNeonWaveOverlay(
-            wave_y_ratio=0.18,
+            wave_y_ratio=0.35,
             size_hint=(1, None),
-            height=dp(32),
+            height=dp(28),
             pos_hint={"x": 0, "y": 0},
         )
         hero_float.add_widget(self._profile_wave)
@@ -445,13 +446,13 @@ class HomeDashboardScreen(VisionMateBaseScreen):
                 icon="walk",
                 theme_icon_color="Custom",
                 icon_color=(0.66, 0.35, 0.98, 0.34),
-                font_size=dp(68),
-                pos_hint={"right": 0.96, "center_y": 0.5},
+                font_size=dp(64),
+                pos_hint={"right": 0.96, "center_y": 0.58},
             )
         )
         hero_row = BoxLayout(
             orientation="horizontal",
-            padding=dp(14),
+            padding=(dp(14), dp(10), dp(14), dp(34)),
             spacing=dp(14),
             size_hint=(1, 1),
             pos_hint={"x": 0, "y": 0},
@@ -495,11 +496,13 @@ class HomeDashboardScreen(VisionMateBaseScreen):
             )
         )
         cam_badge.add_widget(cam_wrap)
+        cam_badge.bind(on_release=lambda *_: self._pick_profile_photo())
         avatar_box.add_widget(cam_badge)
         avatar_btn.add_widget(avatar_box)
         hero_row.add_widget(avatar_btn)
 
-        hero_info = BoxLayout(orientation="vertical", spacing=dp(4), pos_hint={"center_y": 0.5})
+        hero_info = BoxLayout(orientation="vertical", spacing=dp(6), size_hint_y=None, pos_hint={"center_y": 0.5})
+        hero_info.bind(minimum_height=hero_info.setter("height"))
         self._profile_name_lbl = MDLabel(
             text="Guest",
             theme_text_color="Custom",
@@ -508,20 +511,19 @@ class HomeDashboardScreen(VisionMateBaseScreen):
             font_style="Title",
             role="medium",
             size_hint_y=None,
-            height=dp(24),
+            height=dp(26),
         )
         hero_info.add_widget(self._profile_name_lbl)
-        hero_info.add_widget(
-            MDLabel(
-                text="VisionMate User",
-                theme_text_color="Custom",
-                text_color=theme.TEXT_SECONDARY,
-                font_style="Body",
-                role="small",
-                size_hint_y=None,
-                height=dp(18),
-            )
+        self._profile_sub_lbl = MDLabel(
+            text="VisionMate User • Tap photo",
+            theme_text_color="Custom",
+            text_color=theme.TEXT_SECONDARY,
+            font_style="Body",
+            role="small",
+            size_hint_y=None,
+            height=dp(20),
         )
+        hero_info.add_widget(self._profile_sub_lbl)
         badge = MDCard(
             style="filled",
             theme_bg_color="Custom",
@@ -570,20 +572,23 @@ class HomeDashboardScreen(VisionMateBaseScreen):
             line_width=1,
             radius=[dp(16)],
             orientation="vertical",
-            padding=(dp(14), dp(8)),
-            spacing=dp(4),
+            padding=(dp(14), dp(10)),
+            spacing=dp(6),
             size_hint_y=None,
-            height=dp(96),
+            height=dp(112),
         )
+        acct_card.bind(minimum_height=acct_card.setter("height"))
 
         def _acct_row(icon_name: str, label: str, value_lbl: MDLabel, cb) -> BoxLayout:
-            row = BoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(38))
+            row = BoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(44))
             row.add_widget(
                 MDIcon(
                     icon=icon_name,
                     theme_icon_color="Custom",
                     icon_color=theme.TEXT_SECONDARY,
                     font_size=dp(20),
+                    size_hint=(None, None),
+                    size=(dp(24), dp(24)),
                     pos_hint={"center_y": 0.5},
                 )
             )
@@ -594,9 +599,12 @@ class HomeDashboardScreen(VisionMateBaseScreen):
                     text_color=theme.TEXT_PRIMARY,
                     font_style="Body",
                     role="medium",
+                    shorten=False,
+                    size_hint_x=0.58,
                     pos_hint={"center_y": 0.5},
                 )
             )
+            value_lbl.size_hint_x = 0.42
             row.add_widget(value_lbl)
             chev = MDIconButton(
                 icon="chevron-right",
@@ -642,10 +650,11 @@ class HomeDashboardScreen(VisionMateBaseScreen):
             radius=[dp(16)],
             orientation="vertical",
             padding=(dp(14), dp(12)),
-            spacing=dp(8),
+            spacing=dp(10),
             size_hint_y=None,
-            height=dp(248),
+            height=dp(288),
         )
+        acc_card.bind(minimum_height=acc_card.setter("height"))
         acc_hdr = BoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(28))
         acc_hdr.add_widget(
             MDIcon(
@@ -653,6 +662,8 @@ class HomeDashboardScreen(VisionMateBaseScreen):
                 theme_icon_color="Custom",
                 icon_color=(0.75, 0.52, 1.0, 1.0),
                 font_size=dp(20),
+                size_hint=(None, None),
+                size=(dp(24), dp(24)),
                 pos_hint={"center_y": 0.5},
             )
         )
@@ -669,42 +680,55 @@ class HomeDashboardScreen(VisionMateBaseScreen):
         )
         acc_card.add_widget(acc_hdr)
 
+        def _make_row_text_stack(title: str, sub: str, row: BoxLayout) -> BoxLayout:
+            txt = BoxLayout(orientation="vertical", spacing=dp(3), size_hint_y=None, pos_hint={"center_y": 0.5})
+            txt.bind(minimum_height=txt.setter("height"))
+            t_lbl = MDLabel(
+                text=title,
+                theme_text_color="Custom",
+                text_color=theme.TEXT_PRIMARY,
+                bold=True,
+                font_style="Body",
+                role="medium",
+                halign="left",
+                valign="top",
+                size_hint=(1, None),
+                height=dp(22),
+            )
+            t_lbl.bind(width=lambda inst, w: setattr(inst, "text_size", (max(dp(40), w), None)))
+            t_lbl.bind(texture_size=lambda inst, ts: setattr(inst, "height", max(dp(22), ts[1] + dp(2))))
+            s_lbl = MDLabel(
+                text=sub,
+                theme_text_color="Custom",
+                text_color=theme.TEXT_SECONDARY,
+                font_style="Body",
+                role="small",
+                halign="left",
+                valign="top",
+                size_hint=(1, None),
+                height=dp(20),
+            )
+            s_lbl.bind(width=lambda inst, w: setattr(inst, "text_size", (max(dp(40), w), None)))
+            s_lbl.bind(texture_size=lambda inst, ts: setattr(inst, "height", max(dp(18), ts[1] + dp(2))))
+            txt.add_widget(t_lbl)
+            txt.add_widget(s_lbl)
+            txt.bind(height=lambda _inst, h: setattr(row, "height", max(dp(56), h + dp(10))))
+            return txt
+
         def _toggle_row(icon_name: str, title: str, sub: str, switch_widget: MDSwitch) -> BoxLayout:
-            row = BoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(44))
+            row = BoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(56))
             row.add_widget(
                 MDIcon(
                     icon=icon_name,
                     theme_icon_color="Custom",
                     icon_color=theme.TEXT_SECONDARY,
                     font_size=dp(20),
+                    size_hint=(None, None),
+                    size=(dp(24), dp(24)),
                     pos_hint={"center_y": 0.5},
                 )
             )
-            txt = BoxLayout(orientation="vertical", spacing=dp(1), pos_hint={"center_y": 0.5})
-            txt.add_widget(
-                MDLabel(
-                    text=title,
-                    theme_text_color="Custom",
-                    text_color=theme.TEXT_PRIMARY,
-                    bold=True,
-                    font_style="Body",
-                    role="medium",
-                    size_hint_y=None,
-                    height=dp(20),
-                )
-            )
-            txt.add_widget(
-                MDLabel(
-                    text=sub,
-                    theme_text_color="Custom",
-                    text_color=theme.TEXT_SECONDARY,
-                    font_style="Body",
-                    role="small",
-                    size_hint_y=None,
-                    height=dp(16),
-                )
-            )
-            row.add_widget(txt)
+            row.add_widget(_make_row_text_stack(title, sub, row))
             row.add_widget(switch_widget)
             return row
 
@@ -727,41 +751,19 @@ class HomeDashboardScreen(VisionMateBaseScreen):
         )
 
         def _nav_row(icon_name: str, title: str, sub: str, right_lbl: MDLabel | None, cb) -> BoxLayout:
-            row = BoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(44))
+            row = BoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(56))
             row.add_widget(
                 MDIcon(
                     icon=icon_name,
                     theme_icon_color="Custom",
                     icon_color=theme.TEXT_SECONDARY,
                     font_size=dp(20),
+                    size_hint=(None, None),
+                    size=(dp(24), dp(24)),
                     pos_hint={"center_y": 0.5},
                 )
             )
-            txt = BoxLayout(orientation="vertical", spacing=dp(1), pos_hint={"center_y": 0.5})
-            txt.add_widget(
-                MDLabel(
-                    text=title,
-                    theme_text_color="Custom",
-                    text_color=theme.TEXT_PRIMARY,
-                    bold=True,
-                    font_style="Body",
-                    role="medium",
-                    size_hint_y=None,
-                    height=dp(20),
-                )
-            )
-            txt.add_widget(
-                MDLabel(
-                    text=sub,
-                    theme_text_color="Custom",
-                    text_color=theme.TEXT_SECONDARY,
-                    font_style="Body",
-                    role="small",
-                    size_hint_y=None,
-                    height=dp(16),
-                )
-            )
-            row.add_widget(txt)
+            row.add_widget(_make_row_text_stack(title, sub, row))
             if right_lbl is not None:
                 row.add_widget(right_lbl)
             chev = MDIconButton(
@@ -784,8 +786,9 @@ class HomeDashboardScreen(VisionMateBaseScreen):
             bold=True,
             font_style="Body",
             role="medium",
+            shorten=False,
             size_hint_x=None,
-            width=dp(64),
+            width=dp(72),
             pos_hint={"center_y": 0.5},
         )
         acc_card.add_widget(
@@ -1008,11 +1011,11 @@ class HomeDashboardScreen(VisionMateBaseScreen):
             line_width=1.4,
             radius=[dp(18)],
             size_hint_y=None,
-            height=dp(90),
+            height=dp(120),
         )
         banner_float = FloatLayout(size_hint=(1, 1))
         self._dash_wave = AnimatedNeonWaveOverlay(
-            wave_y_ratio=0.16,
+            wave_y_ratio=0.32,
             size_hint=(1, None),
             height=dp(28),
             pos_hint={"x": 0, "y": 0},
@@ -1020,8 +1023,8 @@ class HomeDashboardScreen(VisionMateBaseScreen):
         banner_float.add_widget(self._dash_wave)
         banner_col = BoxLayout(
             orientation="vertical",
-            padding=(dp(14), dp(10)),
-            spacing=dp(4),
+            padding=(dp(14), dp(10), dp(14), dp(34)),
+            spacing=dp(6),
             size_hint=(1, 1),
             pos_hint={"x": 0, "y": 0},
         )
@@ -1032,18 +1035,20 @@ class HomeDashboardScreen(VisionMateBaseScreen):
                 theme_icon_color="Custom",
                 icon_color=theme.ACCENT_VIOLET_GLOW,
                 font_size=dp(15),
+                size_hint=(None, None),
+                size=(dp(18), dp(18)),
                 pos_hint={"center_y": 0.5},
             )
         )
         hdr_chip.add_widget(
             MDLabel(
-                text="ASSISTIVE DASHBOARD  •  SAY 'HEY VISION' OR 'SPEAK'",
+                text="ASSISTIVE DASHBOARD  •  HEY VISION",
                 theme_text_color="Custom",
                 text_color=(0.78, 0.62, 1.0, 1.0),
                 bold=True,
                 font_style="Label",
                 role="small",
-                shorten=True,
+                shorten=False,
                 pos_hint={"center_y": 0.5},
             )
         )
@@ -1054,10 +1059,14 @@ class HomeDashboardScreen(VisionMateBaseScreen):
             text_color=theme.TEXT_PRIMARY,
             bold=True,
             font_style="Title",
-            role="medium",
-            size_hint_y=None,
-            height=dp(42),
+            role="small",
+            halign="left",
+            valign="top",
+            size_hint=(1, None),
+            height=dp(44),
         )
+        self._welcome_lbl.bind(width=lambda inst, w: setattr(inst, "text_size", (max(dp(40), w), None)))
+        self._welcome_lbl.bind(texture_size=lambda inst, ts: setattr(inst, "height", max(dp(40), ts[1] + dp(4))))
         banner_col.add_widget(self._welcome_lbl)
         banner_float.add_widget(banner_col)
         banner.add_widget(banner_float)
@@ -1172,10 +1181,10 @@ class HomeDashboardScreen(VisionMateBaseScreen):
             line_width=1.8,
             radius=[dp(20)],
             orientation="horizontal",
-            padding=(dp(14), dp(12)),
-            spacing=dp(12),
+            padding=(dp(12), dp(12)),
+            spacing=dp(10),
             size_hint=(1, None),
-            height=dp(92),
+            height=dp(106),
         )
         sos_card.bind(on_release=lambda *_: self.go_to("emergency"))
         sos_badge = MDCard(
@@ -1184,9 +1193,9 @@ class HomeDashboardScreen(VisionMateBaseScreen):
             md_bg_color=(0.94, 0.22, 0.24, 1.0),
             line_color=(1.0, 0.65, 0.65, 0.9),
             line_width=1.4,
-            radius=[dp(26)],
+            radius=[dp(22)],
             size_hint=(None, None),
-            size=(dp(52), dp(52)),
+            size=(dp(44), dp(44)),
             pos_hint={"center_y": 0.5},
         )
         sb_wrap = FloatLayout(size_hint=(1, 1))
@@ -1195,37 +1204,46 @@ class HomeDashboardScreen(VisionMateBaseScreen):
                 icon="alert-octagon",
                 theme_icon_color="Custom",
                 icon_color=(1.0, 1.0, 1.0, 1.0),
-                font_size=dp(28),
+                font_size=dp(24),
                 pos_hint={"center_x": 0.5, "center_y": 0.5},
             )
         )
         sos_badge.add_widget(sb_wrap)
         sos_card.add_widget(sos_badge)
 
-        sos_txt = BoxLayout(orientation="vertical", spacing=dp(2), size_hint_y=None, height=dp(58), pos_hint={"center_y": 0.5})
-        sos_txt.add_widget(
-            MDLabel(
-                text="EMERGENCY SOS",
-                theme_text_color="Custom",
-                text_color=(1.0, 1.0, 1.0, 1.0),
-                bold=True,
-                font_style="Title",
-                role="large",
-                size_hint_y=None,
-                height=dp(26),
-            )
+        sos_txt = BoxLayout(orientation="vertical", spacing=dp(4), size_hint_y=None, pos_hint={"center_y": 0.5})
+        sos_txt.bind(minimum_height=sos_txt.setter("height"))
+        sos_title_lbl = MDLabel(
+            text="EMERGENCY SOS",
+            theme_text_color="Custom",
+            text_color=(1.0, 1.0, 1.0, 1.0),
+            bold=True,
+            font_style="Title",
+            role="medium",
+            shorten=False,
+            halign="left",
+            valign="top",
+            size_hint=(1, None),
+            height=dp(24),
         )
-        sos_txt.add_widget(
-            MDLabel(
-                text="Instant alert, GPS location & auto-call trusted contact",
-                theme_text_color="Custom",
-                text_color=(1.0, 0.78, 0.78, 1.0),
-                font_style="Body",
-                role="small",
-                size_hint_y=None,
-                height=dp(30),
-            )
+        sos_title_lbl.bind(width=lambda inst, w: setattr(inst, "text_size", (max(dp(40), w), None)))
+        sos_title_lbl.bind(texture_size=lambda inst, ts: setattr(inst, "height", max(dp(24), ts[1] + dp(2))))
+        sos_txt.add_widget(sos_title_lbl)
+        sos_sub_lbl = MDLabel(
+            text="Instant alert, GPS location & auto-call trusted contact",
+            theme_text_color="Custom",
+            text_color=(1.0, 0.78, 0.78, 1.0),
+            font_style="Body",
+            role="small",
+            halign="left",
+            valign="top",
+            size_hint=(1, None),
+            height=dp(36),
         )
+        sos_sub_lbl.bind(width=lambda inst, w: setattr(inst, "text_size", (max(dp(40), w), None)))
+        sos_sub_lbl.bind(texture_size=lambda inst, ts: setattr(inst, "height", max(dp(30), ts[1] + dp(4))))
+        sos_txt.add_widget(sos_sub_lbl)
+        sos_txt.bind(height=lambda _inst, h: setattr(sos_card, "height", max(dp(104), h + dp(26))))
         sos_card.add_widget(sos_txt)
 
         sos_pill = MDCard(
@@ -1234,10 +1252,10 @@ class HomeDashboardScreen(VisionMateBaseScreen):
             md_bg_color=(0.94, 0.24, 0.24, 1.0),
             radius=[dp(14)],
             padding=(dp(10), dp(6)),
-            spacing=dp(4),
+            spacing=dp(6),
             orientation="horizontal",
             size_hint=(None, None),
-            size=(dp(74), dp(36)),
+            size=(dp(84), dp(38)),
             pos_hint={"center_y": 0.5},
         )
         sos_pill.add_widget(
@@ -1246,6 +1264,8 @@ class HomeDashboardScreen(VisionMateBaseScreen):
                 theme_icon_color="Custom",
                 icon_color=(1.0, 1.0, 1.0, 1.0),
                 font_size=dp(16),
+                size_hint=(None, None),
+                size=(dp(18), dp(18)),
                 pos_hint={"center_y": 0.5},
             )
         )
@@ -1256,7 +1276,11 @@ class HomeDashboardScreen(VisionMateBaseScreen):
                 text_color=(1.0, 1.0, 1.0, 1.0),
                 bold=True,
                 font_style="Label",
-                role="large",
+                role="medium",
+                shorten=False,
+                halign="center",
+                size_hint=(None, None),
+                size=(dp(38), dp(22)),
                 pos_hint={"center_y": 0.5},
             )
         )
@@ -1447,23 +1471,43 @@ class HomeDashboardScreen(VisionMateBaseScreen):
         return str(hero) if hero.exists() else ""
 
     def _pick_profile_photo(self) -> None:
+        import time
         from kivy.clock import Clock
 
         if self._picking_photo:
             return
         self._picking_photo = True
+        if self._profile_sub_lbl is not None:
+            self._profile_sub_lbl.text = "Opening gallery..."
         self.coordinator.haptics.vibrate(HapticPattern.TAP)
         self.coordinator.speak("Choose a profile photo from your gallery.", priority=SpeechPriority.HIGH, interrupt=True)
+        data_dir = get_app_data_dir()
         user = (self.coordinator.settings_mgr.settings.active_user or "guest").strip().lower()
         safe_user = "".join(ch for ch in user if ch.isalnum() or ch in ("_", "-")) or "guest"
-        dest_path = get_app_data_dir() / f"profile_avatar_{safe_user}.jpg"
+        dest_path = data_dir / f"profile_avatar_{safe_user}_{int(time.time() * 1000)}.jpg"
+
+        def _reset_guard(_dt: float) -> None:
+            self._picking_photo = False
+
+        guard_ev = Clock.schedule_once(_reset_guard, 90.0)
 
         def _on_selected(saved_path: Path) -> None:
             def _apply(_dt: float) -> None:
+                guard_ev.cancel()
                 self._picking_photo = False
+                for old_p in data_dir.glob(f"profile_avatar_{safe_user}*.jpg"):
+                    if old_p != saved_path:
+                        try:
+                            old_p.unlink(missing_ok=True)
+                        except Exception:
+                            pass
                 self.coordinator.settings_mgr.update(profile_photo_path=str(saved_path))
                 if self._profile_avatar is not None:
                     self._profile_avatar.set_image(str(saved_path))
+                if self._dash_avatar is not None:
+                    self._dash_avatar.set_image(str(saved_path))
+                if self._profile_sub_lbl is not None:
+                    self._profile_sub_lbl.text = "Profile photo updated!"
                 self.coordinator.haptics.vibrate(HapticPattern.SUCCESS)
                 self.coordinator.speak("Profile photo updated.", priority=SpeechPriority.HIGH, interrupt=True)
 
@@ -1471,7 +1515,10 @@ class HomeDashboardScreen(VisionMateBaseScreen):
 
         def _on_err(msg: str) -> None:
             def _clear(_dt: float) -> None:
+                guard_ev.cancel()
                 self._picking_photo = False
+                if self._profile_sub_lbl is not None:
+                    self._profile_sub_lbl.text = msg[:42] if msg else "VisionMate User • Tap photo"
                 self.coordinator.speak(msg, priority=SpeechPriority.NORMAL)
 
             Clock.schedule_once(_clear, 0)

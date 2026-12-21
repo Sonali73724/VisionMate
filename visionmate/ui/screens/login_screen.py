@@ -144,7 +144,7 @@ class LoginScreen(VisionMateBaseScreen):
         page.bind(minimum_height=page.setter("height"))
 
         # Top Hero Street Banner + Animated AR Overlay + Neon Purple Wave Divider
-        hero_box = FloatLayout(size_hint=(1, None), height=dp(168))
+        hero_box = FloatLayout(size_hint=(1, None), height=dp(176))
         hero_path = Path(__file__).resolve().parents[3] / "assets" / "icons" / "home_hero.jpg"
         if hero_path.exists():
             self._hero_img = Image(
@@ -183,9 +183,9 @@ class LoginScreen(VisionMateBaseScreen):
 
         # Animated glowing neon S-wave at bottom edge of hero banner
         self._wave_overlay = AnimatedNeonWaveOverlay(
-            wave_y_ratio=0.45,
+            wave_y_ratio=0.35,
             size_hint=(1, None),
-            height=dp(36),
+            height=dp(30),
             pos_hint={"x": 0, "y": 0.0},
         )
         hero_box.add_widget(self._wave_overlay)
@@ -210,7 +210,7 @@ class LoginScreen(VisionMateBaseScreen):
         content = BoxLayout(
             orientation="vertical",
             spacing=dp(6),
-            padding=(dp(16), dp(0), dp(16), dp(6)),
+            padding=(dp(16), dp(8), dp(16), dp(8)),
             size_hint_y=None,
         )
         content.bind(minimum_height=content.setter("height"))
@@ -362,11 +362,12 @@ class LoginScreen(VisionMateBaseScreen):
             line_width=1.2,
             radius=[dp(18)],
             orientation="vertical",
-            padding=(dp(14), dp(12)),
-            spacing=dp(8),
+            padding=(dp(14), dp(14)),
+            spacing=dp(10),
             size_hint_y=None,
-            height=dp(306),
+            height=dp(336),
         )
+        self._card.bind(minimum_height=self._card.setter("height"))
         self._title_lbl = MDLabel(
             text="Sign In to VisionMate",
             theme_text_color="Custom",
@@ -375,7 +376,7 @@ class LoginScreen(VisionMateBaseScreen):
             font_style="Title",
             role="large",
             size_hint_y=None,
-            height=dp(26),
+            height=dp(28),
         )
         self._hint_lbl = MDLabel(
             text="Enter your profile name and 4+ character PIN or password.",
@@ -383,9 +384,13 @@ class LoginScreen(VisionMateBaseScreen):
             text_color=theme.TEXT_SECONDARY,
             font_style="Body",
             role="small",
-            size_hint_y=None,
-            height=dp(20),
+            halign="left",
+            valign="top",
+            size_hint=(1, None),
+            height=dp(36),
         )
+        self._hint_lbl.bind(width=lambda inst, w: setattr(inst, "text_size", (max(dp(40), w), None)))
+        self._hint_lbl.bind(texture_size=lambda inst, ts: setattr(inst, "height", max(dp(24), ts[1] + dp(6))))
         self._card.add_widget(self._title_lbl)
         self._card.add_widget(self._hint_lbl)
 
@@ -395,12 +400,12 @@ class LoginScreen(VisionMateBaseScreen):
             size_hint_y=None,
             height=dp(52),
         )
-        pin_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(52), spacing=dp(4))
+        pin_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(52), spacing=dp(6))
         self._pin_field = MDTextField(
-            MDTextFieldHintText(text="PIN or Password (min 4 characters)"),
+            MDTextFieldHintText(text="PIN or Password (4+ chars)"),
             mode="outlined",
             password=True,
-            size_hint_x=0.86,
+            size_hint_x=0.84,
             size_hint_y=None,
             height=dp(52),
         )
@@ -439,17 +444,19 @@ class LoginScreen(VisionMateBaseScreen):
             radius=[dp(10)],
             padding=(dp(10), dp(4)),
             size_hint_y=None,
-            height=dp(32),
+            height=dp(42),
         )
         self._status_lbl = MDLabel(
             text="Stored privately on this device. No internet required.",
             halign="center",
+            valign="center",
             theme_text_color="Custom",
             text_color=theme.ACCENT_CYAN,
             bold=True,
             font_style="Body",
             role="small",
         )
+        self._status_lbl.bind(width=lambda inst, w: setattr(inst, "text_size", (max(dp(40), w), None)))
         privacy_pill.add_widget(self._status_lbl)
         self._card.add_widget(privacy_pill)
 
@@ -561,8 +568,6 @@ class LoginScreen(VisionMateBaseScreen):
             self._confirm_wrap.height = dp(54) if is_reg else dp(0)
             self._confirm_wrap.opacity = 1 if is_reg else 0
             self._confirm_wrap.disabled = not is_reg
-        if self._card:
-            self._card.height = dp(368) if is_reg else dp(306)
         if self._primary_btn:
             self._primary_btn.md_bg_color = theme.STATUS_SAFE if is_reg else theme.ACCENT_VIOLET
             self._primary_btn.line_color = theme.STATUS_SAFE if is_reg else theme.ACCENT_VIOLET_GLOW

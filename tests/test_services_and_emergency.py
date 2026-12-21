@@ -80,3 +80,55 @@ def test_camera_manager_push_and_coordinator_voice_flow(tmp_path, sample_bgr_fra
         time.sleep(0.05)
     finally:
         coord.shutdown()
+
+
+def test_profile_photo_square_crop_and_android_camera_orientation(tmp_path) -> None:
+    import cv2
+    import numpy as np
+    from PIL import Image as PILImage
+    from visionmate.core.platform_utils import _save_square_profile_photo
+
+    src = tmp_path / "tall.png"
+    dst = tmp_path / "avatar.jpg"
+    PILImage.new("RGB", (600, 900), (80, 140, 220)).save(src)
+    saved = _save_square_profile_photo(src, dst, size=256)
+    assert saved.exists()
+    with PILImage.open(saved) as out_im:
+        assert out_im.size == (256, 256)
+
+    # Verify Android NV21 portrait rotation without unrequested horizontal flip
+    cam = CameraManager(camera_index=1)
+    cam.set_orientation(mirror_horizontal=False, rotation_deg=0)
+    # Create an asymmetrical landscape frame (H=40, W=60) and encode as YUV NV21 bytes
+    bgr = np.zeros((40, 60, 3), dtype=np.uint8)
+    bgr[0:10, 0:15] = (0, 255, 0)  # Top-left bright green marker in raw buffer
+    yuv = cv2.cvtColor(bgr, cv2.COLOR_BGR2YUV_I420)
+    # Reorder I420 (Y + U + V) to NV21 (Y + interleaved VU)
+    y_plane = yuv[:40, :].reshape(-1)
+    u_plane = yuv[40:50, :].reshape(-1)
+    v_plane = yuv[50:60, :].reshape(-1)
+    vu = np.empty(u_plane.size + v_plane.size, dtype=np.uint8)
+    vu[0::2] = v_plane
+    vu[1::2] = u_plane
+    nv21_bytes = np.concatenate([y_plane, vu]).tobytes()
+
+    class _FakeAndroidCam:
+        def __init__(self, payload: bytes) -> None:
+            self._payload = payload
+            self._calls = 0
+
+        def grab_frame(self):
+            self._calls += 1
+            if self._calls > 1:
+                cam._running = False
+            return self._payload
+
+    cam._android_cam = _FakeAndroidCam(nv21_bytes)
+    cam._running = True
+    cam._android_capture_loop(60, 40, cam_idx=1, cw_deg=270)
+    frame, _ = cam.get_latest_frame()
+    assert frame is not None
+    assert frame.shape == (60, 40, 3)  # Portrait after 270 deg CW rotation
+    # Top-left (0:10, 0:15) rotated 270 deg CW (= 90 deg CCW) moves to bottom-left (45:60, 0:10) without mirroring
+    assert int(frame[50, 5, 1]) > 180
+    assert int(frame[50, 35, 1]) < 80
