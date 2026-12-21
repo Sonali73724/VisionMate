@@ -106,7 +106,8 @@ class LiveDetectionScreen(VisionMateBaseScreen):
         if self._ui_clock is not None:
             self._ui_clock.cancel()
             self._ui_clock = None
-        self.coordinator.camera.pause()
+        self.coordinator.cancel_active_operations(pause_camera=True)
+        super().on_leave(*_args)
 
     def _toggle_scan(self) -> None:
         self._scanning = not self._scanning
@@ -134,9 +135,13 @@ class LiveDetectionScreen(VisionMateBaseScreen):
 
     def _process_frame_worker(self, frame) -> None:
         try:
+            if not self._scanning:
+                return
             detections, alert = self.coordinator.run_live_frame_analysis(frame, announce_changes=True)
+            if not self._scanning:
+                return
             annotated = ObjectDetector.draw_detections(frame, detections)
-            Clock.schedule_once(lambda _dt: self._update_ui(annotated, detections, alert))
+            Clock.schedule_once(lambda _dt: self._update_ui(annotated, detections, alert) if self._scanning else None)
         finally:
             self._infer_busy = False
 

@@ -115,6 +115,7 @@ class AssistantCoordinator:
         self._last_spoken_alert_at: float = 0.0
         self._active_search_target: str = ""
         self._suppress_next_screen_intro: bool = False
+        self._action_epoch: int = 0
 
         # Optional UI callbacks
         self.on_screen_change_requested: Optional[Callable[[str], None]] = None
@@ -160,6 +161,13 @@ class AssistantCoordinator:
     def active_search_target(self) -> str:
         return self._active_search_target
 
+    def cancel_active_operations(self, pause_camera: bool = False) -> None:
+        """Abort any in-flight scan announcement and stop ongoing module speech."""
+        self._action_epoch += 1
+        self.tts.stop()
+        if pause_camera:
+            self.camera.pause()
+
     def consume_suppress_screen_intro(self) -> bool:
         if self._suppress_next_screen_intro:
             self._suppress_next_screen_intro = False
@@ -184,8 +192,9 @@ class AssistantCoordinator:
         announce_changes: bool = True,
     ) -> tuple[list[Detection], ObstacleAlert]:
         """Run object + obstacle detection on a frame with cooldown-gated voice alerts."""
+        epoch = self._action_epoch
         target_frame = frame if frame is not None else self._get_frame_or_notify()
-        if target_frame is None:
+        if target_frame is None or epoch != self._action_epoch:
             empty_alert = self.obstacle_detector.analyze(np.zeros((10, 10, 3), dtype=np.uint8), [])
             return [], empty_alert
 
@@ -194,6 +203,9 @@ class AssistantCoordinator:
         with self._lock:
             self._last_detections = detections
             self._last_alert = alert
+
+        if epoch != self._action_epoch:
+            return detections, alert
 
         now = time.monotonic()
         if alert.risk_level in ("danger", "caution"):
@@ -215,13 +227,18 @@ class AssistantCoordinator:
         return detections, alert
 
     def describe_surroundings(self, frame: Optional[np.ndarray] = None) -> str:
+        epoch = self._action_epoch
         target_frame = frame if frame is not None else self._get_frame_or_notify()
+        if epoch != self._action_epoch:
+            return ""
         if target_frame is None:
             msg = "Camera is not active yet. Starting camera or please allow camera access."
             self.speak(msg, priority=SpeechPriority.HIGH, interrupt=True)
             return msg
 
         detections, alert = self.run_live_frame_analysis(target_frame, announce_changes=False)
+        if epoch != self._action_epoch:
+            return ""
         if not detections:
             if alert.risk_level != "safe":
                 self.speak(alert.spoken_message, priority=SpeechPriority.HIGH, interrupt=True)
@@ -234,14 +251,29 @@ class AssistantCoordinator:
         sentences = [d.to_speech() for d in detections[:limit]]
         if alert.risk_level != "safe":
             sentences.insert(0, alert.spoken_message)
+
+        # If known faces are saved with consent and a person/face is visible, call them by name
+        if (
+            self.settings_mgr.settings.face_recognition_consent
+            and self.face_awareness.list_enrolled_contacts()
+            and any(d.label == "person" for d in detections)
+        ):
+            labeled = self.face_awareness.label_faces_in_frame(target_frame, consent_enabled=True)
+            for _box, person_name, direction in labeled:
+                if person_name:
+                    pos = "in front of you" if direction == "center" else f"on your {direction}"
+                    sentences.insert(0, f"{person_name} is {pos}.")
+
         summary = " ".join(sentences)
         now = time.monotonic()
         self._last_spoken_scene_at = now
         self._last_spoken_alert_at = now
-        self.speak(summary, priority=SpeechPriority.HIGH, interrupt=True)
+        if epoch == self._action_epoch:
+            self.speak(summary, priority=SpeechPriority.HIGH, interrupt=True)
         return summary
 
     def check_obstacles(self, frame: Optional[np.ndarray] = None) -> ObstacleAlert:
+        epoch = self._action_epoch
         target_frame = frame if frame is not None else self._get_frame_or_notify()
         if target_frame is None:
             alert = ObstacleAlert(
@@ -250,23 +282,28 @@ class AssistantCoordinator:
                 "Camera frame unavailable. Cannot check obstacles.",
                 False,
             )
-            self.speak(alert.spoken_message, priority=SpeechPriority.HIGH, interrupt=True)
+            if epoch == self._action_epoch:
+                self.speak(alert.spoken_message, priority=SpeechPriority.HIGH, interrupt=True)
             return alert
 
         detections = self.object_detector.detect(target_frame)
         alert = self.obstacle_detector.analyze(target_frame, detections)
-        if alert.should_vibrate:
-            self.haptics.vibrate(HapticPattern.DANGER if alert.risk_level == "danger" else HapticPattern.CAUTION, force=True)
-        self._last_spoken_alert_at = time.monotonic()
-        self.speak(
-            alert.spoken_message,
-            priority=SpeechPriority.CRITICAL if alert.risk_level == "danger" else SpeechPriority.HIGH,
-            interrupt=True,
-        )
+        if epoch == self._action_epoch:
+            if alert.should_vibrate:
+                self.haptics.vibrate(HapticPattern.DANGER if alert.risk_level == "danger" else HapticPattern.CAUTION, force=True)
+            self._last_spoken_alert_at = time.monotonic()
+            self.speak(
+                alert.spoken_message,
+                priority=SpeechPriority.CRITICAL if alert.risk_level == "danger" else SpeechPriority.HIGH,
+                interrupt=True,
+            )
         return alert
 
     def read_text_from_frame(self, frame: Optional[np.ndarray] = None) -> OCRResult:
+        epoch = self._action_epoch
         target_frame = frame if frame is not None else self._get_frame_or_notify()
+        if epoch != self._action_epoch:
+            return OCRResult("", 0.0, "cancelled", 0, [])
         if target_frame is None:
             res = OCRResult("", 0.0, "none", 0, ["Camera frame unavailable."])
             self.speak("Camera frame unavailable. Point the camera at the text and try again.", SpeechPriority.HIGH, True)
@@ -274,6 +311,8 @@ class AssistantCoordinator:
 
         self.audio_cues.play("tap")
         res = self.ocr_engine.read_text(target_frame)
+        if epoch != self._action_epoch:
+            return res
         if res.text:
             self.haptics.vibrate(HapticPattern.SUCCESS)
             self.speak(res.text, priority=SpeechPriority.HIGH, interrupt=True, long_reading=True)
@@ -283,29 +322,59 @@ class AssistantCoordinator:
         return res
 
     def recognize_currency_from_frame(self, frame: Optional[np.ndarray] = None) -> CurrencyResult:
+        epoch = self._action_epoch
         target_frame = frame if frame is not None else self._get_frame_or_notify()
         pref = self.settings_mgr.settings.preferred_currency
+        if epoch != self._action_epoch:
+            return CurrencyResult(pref, "unknown", 0.0, False, "")
         if target_frame is None:
             res = CurrencyResult(pref, "unknown", 0.0, False, "Camera frame unavailable. Please activate the camera first.")
             self.speak(res.spoken_message, SpeechPriority.HIGH, True)
             return res
 
         res = self.currency_recognizer.recognize(target_frame, preferred_currency=pref)
-        self.haptics.vibrate(HapticPattern.SUCCESS if res.is_confident else HapticPattern.CAUTION)
-        self.speak(res.spoken_message, priority=SpeechPriority.HIGH, interrupt=True)
+        if epoch == self._action_epoch:
+            self.haptics.vibrate(HapticPattern.SUCCESS if res.is_confident else HapticPattern.CAUTION)
+            self.speak(res.spoken_message, priority=SpeechPriority.HIGH, interrupt=True)
         return res
 
     def analyze_faces_from_frame(self, frame: Optional[np.ndarray] = None) -> FaceAwarenessResult:
+        epoch = self._action_epoch
         target_frame = frame if frame is not None else self._get_frame_or_notify()
         consent = self.settings_mgr.settings.face_recognition_consent
+        if epoch != self._action_epoch:
+            return FaceAwarenessResult(0, 0, [], [], consent, "")
         if target_frame is None:
             res = FaceAwarenessResult(0, 0, [], [], consent, "Camera frame unavailable.")
             self.speak(res.spoken_summary, SpeechPriority.HIGH, True)
             return res
 
+        # If camera just spun up (first 1-2 exposure frames), wait briefly for a clearer settled frame
+        if frame is None and self.face_awareness.list_enrolled_contacts() and self.camera._frame_count <= 2:
+            time.sleep(0.32)
+            settled, _ts = self.camera.get_latest_frame()
+            if settled is not None:
+                target_frame = settled
+
         detections = self.object_detector.detect(target_frame)
         res = self.face_awareness.analyze(target_frame, detections, consent_enabled=consent)
-        self.speak(res.spoken_summary, priority=SpeechPriority.HIGH, interrupt=True)
+        if (
+            frame is None
+            and res.person_count > 0
+            and not res.recognized_names
+            and consent
+            and self.face_awareness.list_enrolled_contacts()
+        ):
+            time.sleep(0.25)
+            retry_frame, _ts = self.camera.get_latest_frame()
+            if retry_frame is not None and epoch == self._action_epoch:
+                retry_dets = self.object_detector.detect(retry_frame)
+                retry_res = self.face_awareness.analyze(retry_frame, retry_dets, consent_enabled=consent)
+                if retry_res.recognized_names:
+                    res = retry_res
+
+        if epoch == self._action_epoch:
+            self.speak(res.spoken_summary, priority=SpeechPriority.HIGH, interrupt=True)
         return res
 
     def search_for_object(
@@ -314,8 +383,11 @@ class AssistantCoordinator:
         frame: Optional[np.ndarray] = None,
         speak_result: bool = True,
     ) -> SearchGuidance:
+        epoch = self._action_epoch
         self._active_search_target = query
         target_frame = frame if frame is not None else self._get_frame_or_notify()
+        if epoch != self._action_epoch:
+            return SearchGuidance(query, self.object_search.resolve_target(query), False, None, "")
         if target_frame is None:
             guidance = SearchGuidance(query, self.object_search.resolve_target(query), False, None, "Camera frame unavailable.")
             if speak_result:
@@ -324,6 +396,8 @@ class AssistantCoordinator:
 
         detections = self.object_detector.detect(target_frame)
         guidance = self.object_search.search(query, detections)
+        if epoch != self._action_epoch:
+            return guidance
         if guidance.found:
             self.haptics.vibrate(HapticPattern.SUCCESS)
             self.audio_cues.play("detected")
@@ -332,7 +406,10 @@ class AssistantCoordinator:
         return guidance
 
     def get_navigation_guidance(self, frame: Optional[np.ndarray] = None) -> NavigationInstruction:
+        epoch = self._action_epoch
         target_frame = frame if frame is not None else self._get_frame_or_notify()
+        if epoch != self._action_epoch:
+            return NavigationInstruction("", "clear", [], None, SAFETY_DISCLAIMER)
         if target_frame is None:
             nav = NavigationInstruction(
                 "Camera unavailable. Please start the camera for visual pathway guidance.",
@@ -346,7 +423,8 @@ class AssistantCoordinator:
 
         detections = self.object_detector.detect(target_frame)
         nav = self.navigation.analyze_navigation(target_frame, detections)
-        self.speak(nav.primary_instruction, priority=SpeechPriority.HIGH, interrupt=True)
+        if epoch == self._action_epoch:
+            self.speak(nav.primary_instruction, priority=SpeechPriority.HIGH, interrupt=True)
         return nav
 
     # ------------------------------------------------------------------
@@ -485,20 +563,25 @@ class AssistantCoordinator:
         if intent == VoiceIntent.NAVIGATE_SCREEN and parsed.target_screen:
             target = parsed.target_screen
             camera_modules = ("live_detection", "ocr", "object_finder", "navigation", "currency", "people")
+            auto_run = target in ("ocr", "currency", "live_detection", "navigation", "people") and (
+                frame is not None or self.camera.get_latest_frame()[0] is not None or not self.tts.headless
+            )
             if target in camera_modules:
                 self.camera.start_async()
             elif target == "home":
                 self.camera.pause()
-            self._request_screen(target, suppress_intro=(target in camera_modules and frame is not None))
             if target == "home":
+                self.cancel_active_operations(pause_camera=True)
+                self._request_screen("home", suppress_intro=False)
                 msg = "Returning to home screen."
-                self.speak(msg, priority=SpeechPriority.HIGH, interrupt=True)
+                if self.tts.headless:
+                    self.speak(msg, priority=SpeechPriority.HIGH, interrupt=True)
                 return parsed, msg
 
+            self._request_screen(target, suppress_intro=auto_run)
+
             # Open the module AND immediately run its core action when running interactively or frame is available
-            if target in ("ocr", "currency", "live_detection", "navigation", "people") and (
-                frame is not None or self.camera.get_latest_frame()[0] is not None or not self.tts.headless
-            ):
+            if auto_run:
                 if target == "ocr":
                     res = self.read_text_from_frame(frame)
                     return parsed, res.text or "No clear text detected."

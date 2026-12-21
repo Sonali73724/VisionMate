@@ -50,6 +50,7 @@ class AppSettings:
     face_recognition_consent: bool = False
     emergency_location_consent: bool = False
     active_user: str = ""
+    profile_photo_path: str = ""
 
     # Runtime metadata
     extra: dict[str, Any] = field(default_factory=dict)

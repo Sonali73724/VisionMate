@@ -211,4 +211,9 @@ def localize_for_speech(text: str, language: str) -> str:
     if m:
         return f"यह {m.group(1)} {m.group(2)} का नोट है।"
 
+    # Pattern 8: Personalized welcome greeting
+    m = re.match(r"^Welcome\s+(.+?)\s+to\s+VisionMate\.\s+Tap to continue\.?$", cleaned, re.I)
+    if m:
+        return f"स्वागत है {m.group(1)}। विज़न मेट में आगे बढ़ने के लिए टैप टू कंटिन्यू पर टैप करें।"
+
     return cleaned

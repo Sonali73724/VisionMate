@@ -113,13 +113,29 @@ class SpeechRecognizerService:
                 raise RuntimeError("Offline speech model unavailable on this device") from exc
 
         try:
-            return recognizer.recognize_google(audio, language=self.language)
+            txt = recognizer.recognize_google(audio, language=self.language)
+            if txt and self.language.lower().startswith("hi"):
+                from visionmate.voice.intent_parser import IntentParser, VoiceIntent
+
+                if IntentParser().parse(txt).intent == VoiceIntent.UNKNOWN:
+                    try:
+                        en_txt = recognizer.recognize_google(audio, language="en-IN")
+                        if en_txt and IntentParser().parse(en_txt).intent != VoiceIntent.UNKNOWN:
+                            return en_txt
+                    except Exception:
+                        pass
+            return txt
         except sr.RequestError:
             try:
                 return recognizer.recognize_sphinx(audio)
             except Exception as exc:
                 raise RuntimeError("Speech service unreachable (check internet connection)") from exc
         except sr.UnknownValueError:
+            if self.language.lower().startswith("hi"):
+                try:
+                    return recognizer.recognize_google(audio, language="en-IN")
+                except Exception:
+                    return ""
             return ""
 
     @staticmethod

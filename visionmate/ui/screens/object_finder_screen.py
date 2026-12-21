@@ -122,7 +122,8 @@ class ObjectFinderScreen(VisionMateBaseScreen):
         if self._clock is not None:
             self._clock.cancel()
             self._clock = None
-        self.coordinator.camera.pause()
+        self.coordinator.cancel_active_operations(pause_camera=True)
+        super().on_leave(*_args)
 
     def _pick_target(self, target: str) -> None:
         if self._target_input:

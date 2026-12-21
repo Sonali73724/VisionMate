@@ -18,7 +18,11 @@ from kivymd.uix.label import MDIcon, MDLabel
 from kivymd.uix.selectioncontrol import MDSwitch
 
 from visionmate.core.haptics import HapticPattern
-from visionmate.core.platform_utils import get_asset_path
+from visionmate.core.platform_utils import (
+    get_app_data_dir,
+    get_asset_path,
+    pick_profile_photo_async,
+)
 from visionmate.ui import theme
 from visionmate.ui.widgets import (
     AccessibleCard,
@@ -33,7 +37,7 @@ from visionmate.voice import SpeechPriority
 
 class HomeDashboardScreen(VisionMateBaseScreen):
     screen_title = "VisionMate Home"
-    spoken_intro = "Home dashboard. Choose a feature card or tap Speak Command at the bottom."
+    spoken_intro = ""
 
     def __init__(self, coordinator, app_ref, **kwargs) -> None:
         super().__init__(coordinator, app_ref, **kwargs)
@@ -49,7 +53,14 @@ class HomeDashboardScreen(VisionMateBaseScreen):
         self._landing_pills: list[tuple[MDCard, float]] = []
         self._continue_btn: MDCard | None = None
         self._profile_wave: AnimatedNeonWaveOverlay | None = None
+        self._profile_avatar: CircularAvatar | None = None
+        self._picking_photo: bool = False
+        self._show_landing_next: bool = True
+        self._show_profile_next: bool = False
         self._dash_backdrop: AnimatedVioletBackdrop | None = None
+        self._dash_wave: AnimatedNeonWaveOverlay | None = None
+        self._dash_avatar: CircularAvatar | None = None
+        self._sos_banner_card: MDCard | None = None
 
     def build_ui(self) -> None:
         self._view_sm = ScreenManager(transition=NoTransition())
@@ -333,7 +344,7 @@ class HomeDashboardScreen(VisionMateBaseScreen):
             )
             return item
 
-        nav_bar.add_widget(_nav_item("home-outline", "Home", True, self._show_dashboard))
+        nav_bar.add_widget(_nav_item("home-outline", "Home", True, lambda: self._show_landing(announce=False)))
         nav_bar.add_widget(_nav_item("account-outline", "Profile", False, self._show_profile))
         nav_bar.add_widget(_nav_item("cog-outline", "Setting", False, lambda: self.go_to("settings")))
         canvas_root.add_widget(nav_bar)
@@ -445,17 +456,23 @@ class HomeDashboardScreen(VisionMateBaseScreen):
             size_hint=(1, 1),
             pos_hint={"x": 0, "y": 0},
         )
-        avatar_path = get_asset_path("images", "profile_avatar.jpg")
-        if not avatar_path.exists():
-            avatar_path = get_asset_path("icons", "home_hero.jpg")
-        avatar_box = FloatLayout(size_hint=(None, None), size=(dp(78), dp(78)), pos_hint={"center_y": 0.5})
-        avatar_box.add_widget(
-            CircularAvatar(
-                image_path=str(avatar_path) if avatar_path.exists() else "",
-                size_dp=72,
-                pos_hint={"center_x": 0.5, "center_y": 0.5},
-            )
+        avatar_btn = MDCard(
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=(0, 0, 0, 0),
+            radius=[dp(39)],
+            size_hint=(None, None),
+            size=(dp(78), dp(78)),
+            pos_hint={"center_y": 0.5},
         )
+        avatar_btn.bind(on_release=lambda *_: self._pick_profile_photo())
+        avatar_box = FloatLayout(size_hint=(1, 1))
+        self._profile_avatar = CircularAvatar(
+            image_path=self._resolve_profile_avatar_path(),
+            size_dp=72,
+            pos_hint={"center_x": 0.5, "center_y": 0.5},
+        )
+        avatar_box.add_widget(self._profile_avatar)
         cam_badge = MDCard(
             style="filled",
             theme_bg_color="Custom",
@@ -479,7 +496,8 @@ class HomeDashboardScreen(VisionMateBaseScreen):
         )
         cam_badge.add_widget(cam_wrap)
         avatar_box.add_widget(cam_badge)
-        hero_row.add_widget(avatar_box)
+        avatar_btn.add_widget(avatar_box)
+        hero_row.add_widget(avatar_btn)
 
         hero_info = BoxLayout(orientation="vertical", spacing=dp(4), pos_hint={"center_y": 0.5})
         self._profile_name_lbl = MDLabel(
@@ -930,33 +948,126 @@ class HomeDashboardScreen(VisionMateBaseScreen):
         self._dash_backdrop.opacity = 0.65
         wrapper.add_widget(self._dash_backdrop)
 
-        root = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10), size_hint=(1, 1))
-        header = self.build_header("VisionMate", show_back=False, show_mic=True)
-        root.add_widget(header)
+        root = BoxLayout(orientation="vertical", padding=(dp(14), dp(10), dp(14), 0), spacing=dp(10), size_hint=(1, 1))
 
+        # Brand Top Bar matching Profile & Settings views
+        top_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(44), spacing=dp(8))
+        top_row.add_widget(
+            MDIcon(
+                icon="eye-outline",
+                theme_icon_color="Custom",
+                icon_color=(0.66, 0.35, 0.98, 1.0),
+                font_size=dp(26),
+                pos_hint={"center_y": 0.5},
+            )
+        )
+        top_row.add_widget(
+            MDLabel(
+                text="[color=#FFFFFF]Vision[/color][color=#A855F7]Mate[/color]",
+                markup=True,
+                bold=True,
+                font_style="Title",
+                role="large",
+                pos_hint={"center_y": 0.5},
+            )
+        )
+        avatar_shortcut = MDCard(
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=(0, 0, 0, 0),
+            radius=[dp(19)],
+            size_hint=(None, None),
+            size=(dp(38), dp(38)),
+            pos_hint={"center_y": 0.5},
+        )
+        avatar_shortcut.bind(on_release=lambda *_: self._show_profile())
+        self._dash_avatar = CircularAvatar(image_path=self._resolve_profile_avatar_path(), size_dp=34)
+        avatar_shortcut.add_widget(self._dash_avatar)
+        top_row.add_widget(avatar_shortcut)
+
+        mic_btn = MDIconButton(
+            icon="microphone",
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=theme.ACCENT_AMBER,
+            theme_icon_color="Custom",
+            icon_color=theme.TEXT_DARK,
+            size_hint=(None, None),
+            size=(dp(40), dp(40)),
+        )
+        mic_btn.bind(on_release=lambda *_: self.trigger_quick_voice())
+        top_row.add_widget(mic_btn)
+        root.add_widget(top_row)
+
+        # Purple-tinted Animated Hero Status Banner (matches Profile & Settings hero cards)
         banner = MDCard(
             style="filled",
             theme_bg_color="Custom",
-            md_bg_color=theme.BG_SURFACE_ALT,
-            radius=theme.CARD_RADIUS,
-            padding=dp(14),
+            md_bg_color=(0.12, 0.06, 0.25, 0.95),
+            line_color=(0.56, 0.30, 0.94, 0.90),
+            line_width=1.4,
+            radius=[dp(18)],
             size_hint_y=None,
-            height=dp(72),
-            orientation="vertical",
+            height=dp(90),
         )
+        banner_float = FloatLayout(size_hint=(1, 1))
+        self._dash_wave = AnimatedNeonWaveOverlay(
+            wave_y_ratio=0.16,
+            size_hint=(1, None),
+            height=dp(28),
+            pos_hint={"x": 0, "y": 0},
+        )
+        banner_float.add_widget(self._dash_wave)
+        banner_col = BoxLayout(
+            orientation="vertical",
+            padding=(dp(14), dp(10)),
+            spacing=dp(4),
+            size_hint=(1, 1),
+            pos_hint={"x": 0, "y": 0},
+        )
+        hdr_chip = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(20), spacing=dp(6))
+        hdr_chip.add_widget(
+            MDIcon(
+                icon="auto-fix",
+                theme_icon_color="Custom",
+                icon_color=theme.ACCENT_VIOLET_GLOW,
+                font_size=dp(15),
+                pos_hint={"center_y": 0.5},
+            )
+        )
+        hdr_chip.add_widget(
+            MDLabel(
+                text="ASSISTIVE DASHBOARD  •  SAY 'HEY VISION' OR 'SPEAK'",
+                theme_text_color="Custom",
+                text_color=(0.78, 0.62, 1.0, 1.0),
+                bold=True,
+                font_style="Label",
+                role="small",
+                shorten=True,
+                pos_hint={"center_y": 0.5},
+            )
+        )
+        banner_col.add_widget(hdr_chip)
         self._welcome_lbl = MDLabel(
             text="Ready to assist. Say 'What is in front of me?'",
             theme_text_color="Custom",
-            text_color=theme.ACCENT_AMBER,
+            text_color=theme.TEXT_PRIMARY,
             bold=True,
             font_style="Title",
             role="medium",
+            size_hint_y=None,
+            height=dp(42),
         )
-        banner.add_widget(self._welcome_lbl)
+        banner_col.add_widget(self._welcome_lbl)
+        banner_float.add_widget(banner_col)
+        banner.add_widget(banner_float)
         root.add_widget(banner)
 
         scroll = ScrollView(do_scroll_x=False)
-        grid = GridLayout(cols=2, spacing=dp(12), size_hint_y=None, padding=(0, dp(4)))
+        dash_col = BoxLayout(orientation="vertical", spacing=dp(12), size_hint_y=None, padding=(0, dp(4)))
+        dash_col.bind(minimum_height=dash_col.setter("height"))
+
+        grid = GridLayout(cols=2, spacing=dp(12), size_hint_y=None)
         grid.bind(minimum_height=grid.setter("height"))
 
         cards_spec = [
@@ -966,9 +1077,6 @@ class HomeDashboardScreen(VisionMateBaseScreen):
             ("Find Object", "Locate lost items", "crosshairs-gps", theme.STATUS_SAFE, lambda: self.go_to("object_finder")),
             ("Navigation", "Doors, stairs & path", "compass", theme.ACCENT_CYAN, lambda: self.go_to("navigation")),
             ("Currency Scan", "Identify cash notes", "cash", theme.ACCENT_AMBER, lambda: self.go_to("currency")),
-            ("People & Faces", "Count & consent lookup", "account-group", theme.ACCENT_INDIGO, lambda: self.go_to("people")),
-            ("Emergency SOS", "Alert trusted contacts", "alert-octagon", theme.STATUS_DANGER, lambda: self.go_to("emergency")),
-            ("Repeat Last", "Hear last instruction", "replay", theme.STATUS_SAFE, lambda: self.coordinator.tts.repeat_last()),
         ]
 
         for title, sub, icon, accent, cb in cards_spec:
@@ -981,11 +1089,185 @@ class HomeDashboardScreen(VisionMateBaseScreen):
                     on_activate=cb,
                 )
             )
+        dash_col.add_widget(grid)
 
-        scroll.add_widget(grid)
+        # Full-width balanced People & Faces card
+        people_card = MDCard(
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=theme.BG_SURFACE,
+            line_color=(0.48, 0.32, 0.96, 0.85),
+            line_width=1.2,
+            radius=theme.CARD_RADIUS,
+            orientation="horizontal",
+            padding=(dp(14), dp(10)),
+            spacing=dp(12),
+            size_hint=(1, None),
+            height=dp(76),
+        )
+        people_card.bind(on_release=lambda *_: self.go_to("people"))
+        people_icon_box = MDCard(
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=(0.14, 0.10, 0.34, 1.0),
+            radius=[dp(14)],
+            size_hint=(None, None),
+            size=(dp(48), dp(48)),
+            pos_hint={"center_y": 0.5},
+        )
+        pi_wrap = FloatLayout(size_hint=(1, 1))
+        pi_wrap.add_widget(
+            MDIcon(
+                icon="account-group",
+                theme_icon_color="Custom",
+                icon_color=theme.ACCENT_VIOLET_GLOW,
+                font_size=dp(26),
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            )
+        )
+        people_icon_box.add_widget(pi_wrap)
+        people_card.add_widget(people_icon_box)
+        p_txt = BoxLayout(orientation="vertical", spacing=dp(2), size_hint_y=None, height=dp(44), pos_hint={"center_y": 0.5})
+        p_txt.add_widget(
+            MDLabel(
+                text="People & Faces",
+                theme_text_color="Custom",
+                text_color=theme.TEXT_PRIMARY,
+                bold=True,
+                font_style="Title",
+                role="medium",
+                size_hint_y=None,
+                height=dp(24),
+            )
+        )
+        p_txt.add_widget(
+            MDLabel(
+                text="Live camera count & consent-based contact recognition",
+                theme_text_color="Custom",
+                text_color=theme.TEXT_SECONDARY,
+                font_style="Body",
+                role="small",
+                size_hint_y=None,
+                height=dp(18),
+            )
+        )
+        people_card.add_widget(p_txt)
+        people_card.add_widget(
+            MDIcon(
+                icon="chevron-right",
+                theme_icon_color="Custom",
+                icon_color=theme.ACCENT_VIOLET_GLOW,
+                font_size=dp(24),
+                pos_hint={"center_y": 0.5},
+            )
+        )
+        dash_col.add_widget(people_card)
+
+        # Unique full-width Left-to-Right Emergency SOS Banner
+        sos_card = MDCard(
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=(0.24, 0.04, 0.08, 0.96),
+            line_color=(0.98, 0.30, 0.30, 0.95),
+            line_width=1.8,
+            radius=[dp(20)],
+            orientation="horizontal",
+            padding=(dp(14), dp(12)),
+            spacing=dp(12),
+            size_hint=(1, None),
+            height=dp(92),
+        )
+        sos_card.bind(on_release=lambda *_: self.go_to("emergency"))
+        sos_badge = MDCard(
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=(0.94, 0.22, 0.24, 1.0),
+            line_color=(1.0, 0.65, 0.65, 0.9),
+            line_width=1.4,
+            radius=[dp(26)],
+            size_hint=(None, None),
+            size=(dp(52), dp(52)),
+            pos_hint={"center_y": 0.5},
+        )
+        sb_wrap = FloatLayout(size_hint=(1, 1))
+        sb_wrap.add_widget(
+            MDIcon(
+                icon="alert-octagon",
+                theme_icon_color="Custom",
+                icon_color=(1.0, 1.0, 1.0, 1.0),
+                font_size=dp(28),
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            )
+        )
+        sos_badge.add_widget(sb_wrap)
+        sos_card.add_widget(sos_badge)
+
+        sos_txt = BoxLayout(orientation="vertical", spacing=dp(2), size_hint_y=None, height=dp(58), pos_hint={"center_y": 0.5})
+        sos_txt.add_widget(
+            MDLabel(
+                text="EMERGENCY SOS",
+                theme_text_color="Custom",
+                text_color=(1.0, 1.0, 1.0, 1.0),
+                bold=True,
+                font_style="Title",
+                role="large",
+                size_hint_y=None,
+                height=dp(26),
+            )
+        )
+        sos_txt.add_widget(
+            MDLabel(
+                text="Instant alert, GPS location & auto-call trusted contact",
+                theme_text_color="Custom",
+                text_color=(1.0, 0.78, 0.78, 1.0),
+                font_style="Body",
+                role="small",
+                size_hint_y=None,
+                height=dp(30),
+            )
+        )
+        sos_card.add_widget(sos_txt)
+
+        sos_pill = MDCard(
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=(0.94, 0.24, 0.24, 1.0),
+            radius=[dp(14)],
+            padding=(dp(10), dp(6)),
+            spacing=dp(4),
+            orientation="horizontal",
+            size_hint=(None, None),
+            size=(dp(74), dp(36)),
+            pos_hint={"center_y": 0.5},
+        )
+        sos_pill.add_widget(
+            MDIcon(
+                icon="phone-alert",
+                theme_icon_color="Custom",
+                icon_color=(1.0, 1.0, 1.0, 1.0),
+                font_size=dp(16),
+                pos_hint={"center_y": 0.5},
+            )
+        )
+        sos_pill.add_widget(
+            MDLabel(
+                text="SOS",
+                theme_text_color="Custom",
+                text_color=(1.0, 1.0, 1.0, 1.0),
+                bold=True,
+                font_style="Label",
+                role="large",
+                pos_hint={"center_y": 0.5},
+            )
+        )
+        sos_card.add_widget(sos_pill)
+        self._sos_banner_card = sos_card
+        dash_col.add_widget(sos_card)
+
+        scroll.add_widget(dash_col)
         root.add_widget(scroll)
         root.add_widget(self.build_voice_footer())
-        root.add_widget(self._build_bottom_navbar("home", self._show_dashboard))
+        root.add_widget(self._build_bottom_navbar("home", lambda: self._show_landing(announce=True)))
         wrapper.add_widget(root)
         return wrapper
 
@@ -1077,6 +1359,15 @@ class HomeDashboardScreen(VisionMateBaseScreen):
         elif active_view == "dashboard":
             if self._dash_backdrop is not None:
                 self._dash_backdrop.start()
+            if self._dash_wave is not None:
+                self._dash_wave.start()
+            if self._sos_banner_card is not None:
+                pulse = (
+                    Animation(md_bg_color=(0.34, 0.05, 0.10, 0.98), line_color=(1.0, 0.45, 0.32, 1.0), duration=1.1, t="in_out_sine")
+                    + Animation(md_bg_color=(0.22, 0.04, 0.08, 0.94), line_color=(0.94, 0.24, 0.26, 0.85), duration=1.1, t="in_out_sine")
+                )
+                pulse.repeat = True
+                pulse.start(self._sos_banner_card)
 
     def _stop_all_animations(self) -> None:
         if self._landing_hero_img is not None:
@@ -1091,29 +1382,109 @@ class HomeDashboardScreen(VisionMateBaseScreen):
             self._profile_wave.stop()
         if self._dash_backdrop is not None:
             self._dash_backdrop.stop()
+        if self._dash_wave is not None:
+            self._dash_wave.stop()
+        if self._sos_banner_card is not None:
+            Animation.cancel_all(self._sos_banner_card)
 
-    def _show_landing(self) -> None:
+    def request_landing(self) -> None:
+        """Ensure the next entry to Home shows the Welcome landing view first."""
+        self._show_landing_next = True
+
+    def request_profile(self) -> None:
+        """Ensure the next entry to Home opens the Profile view directly."""
+        self._show_profile_next = True
+
+    def _welcome_user_speech(self) -> str:
+        user = (self.coordinator.settings_mgr.settings.active_user or "").strip() or "Guest"
+        return f"Welcome {user} to VisionMate. Tap to continue."
+
+    def _show_landing(self, announce: bool = True) -> None:
         self.coordinator.haptics.vibrate(HapticPattern.TAP)
         if self._view_sm is not None:
             self._view_sm.current = "landing"
         self._start_view_animations("landing")
+        if announce and self.coordinator.settings_mgr.settings.auto_speak_screen:
+            self.coordinator.speak(
+                self._welcome_user_speech(),
+                priority=SpeechPriority.HIGH,
+                interrupt=True,
+            )
 
-    def _show_dashboard(self) -> None:
+    def _show_dashboard(self, announce: bool = True) -> None:
         self.coordinator.haptics.vibrate(HapticPattern.TAP)
         if self._view_sm is not None:
             self._view_sm.current = "dashboard"
         self._start_view_animations("dashboard")
+        if announce and self.coordinator.settings_mgr.settings.auto_speak_screen:
+            self.coordinator.speak(
+                "Home dashboard. Choose a feature card or tap Speak Command at the bottom.",
+                priority=SpeechPriority.HIGH,
+                interrupt=True,
+            )
 
-    def _show_profile(self) -> None:
+    def _show_profile(self, announce: bool = True) -> None:
         self.coordinator.haptics.vibrate(HapticPattern.TAP)
         self._sync_profile_fields()
         if self._view_sm is not None:
             self._view_sm.current = "profile"
         self._start_view_animations("profile")
+        if announce and self.coordinator.settings_mgr.settings.auto_speak_screen:
+            self.coordinator.speak(
+                "My Profile. Tap your photo to change it, or manage accessibility preferences.",
+                priority=SpeechPriority.HIGH,
+                interrupt=True,
+            )
+
+    def _resolve_profile_avatar_path(self) -> str:
+        custom = (self.coordinator.settings_mgr.settings.profile_photo_path or "").strip()
+        if custom and Path(custom).exists():
+            return custom
+        default_avatar = get_asset_path("images", "profile_avatar.jpg")
+        if default_avatar.exists():
+            return str(default_avatar)
+        hero = get_asset_path("icons", "home_hero.jpg")
+        return str(hero) if hero.exists() else ""
+
+    def _pick_profile_photo(self) -> None:
+        from kivy.clock import Clock
+
+        if self._picking_photo:
+            return
+        self._picking_photo = True
+        self.coordinator.haptics.vibrate(HapticPattern.TAP)
+        self.coordinator.speak("Choose a profile photo from your gallery.", priority=SpeechPriority.HIGH, interrupt=True)
+        user = (self.coordinator.settings_mgr.settings.active_user or "guest").strip().lower()
+        safe_user = "".join(ch for ch in user if ch.isalnum() or ch in ("_", "-")) or "guest"
+        dest_path = get_app_data_dir() / f"profile_avatar_{safe_user}.jpg"
+
+        def _on_selected(saved_path: Path) -> None:
+            def _apply(_dt: float) -> None:
+                self._picking_photo = False
+                self.coordinator.settings_mgr.update(profile_photo_path=str(saved_path))
+                if self._profile_avatar is not None:
+                    self._profile_avatar.set_image(str(saved_path))
+                self.coordinator.haptics.vibrate(HapticPattern.SUCCESS)
+                self.coordinator.speak("Profile photo updated.", priority=SpeechPriority.HIGH, interrupt=True)
+
+            Clock.schedule_once(_apply, 0)
+
+        def _on_err(msg: str) -> None:
+            def _clear(_dt: float) -> None:
+                self._picking_photo = False
+                self.coordinator.speak(msg, priority=SpeechPriority.NORMAL)
+
+            Clock.schedule_once(_clear, 0)
+
+        pick_profile_photo_async(dest_path, on_selected=_on_selected, on_error=_on_err)
 
     def _sync_profile_fields(self) -> None:
         s = self.coordinator.settings_mgr.settings
         user = s.active_user or "Guest"
+        if self._profile_avatar is not None:
+            self._profile_avatar.set_image(self._resolve_profile_avatar_path())
+        if self._dash_avatar is not None:
+            self._dash_avatar.set_image(self._resolve_profile_avatar_path())
         if self._profile_name_lbl is not None:
             self._profile_name_lbl.text = user
         if self._profile_row_name_lbl is not None:
@@ -1126,13 +1497,48 @@ class HomeDashboardScreen(VisionMateBaseScreen):
             self._haptic_switch.active = bool(s.vibration_enabled)
 
     def on_enter(self, *_args) -> None:
-        if self._view_sm is not None:
-            self._view_sm.current = "landing"
         self._sync_profile_fields()
-        self._start_view_animations("landing")
         user = self.coordinator.settings_mgr.settings.active_user or "Friend"
         self.set_status_message(f"Hello {user}. Say 'Hey Vision' or 'Speak' to enable Voice Assistant.")
+
+        show_profile = self._show_profile_next
+        self._show_profile_next = False
+        show_landing = self._show_landing_next and not show_profile
+        if not show_profile:
+            self._show_landing_next = False
+
+        if show_profile:
+            active_sub = "profile"
+        elif show_landing:
+            active_sub = "landing"
+        else:
+            active_sub = "dashboard"
+
+        if self._view_sm is not None:
+            self._view_sm.current = active_sub
+        self._start_view_animations(active_sub)
+
         super().on_enter(*_args)
+        if not self.coordinator.consume_suppress_screen_intro():
+            if show_profile:
+                if self.coordinator.settings_mgr.settings.auto_speak_screen:
+                    self.coordinator.speak(
+                        "My Profile. Tap your photo to change it, or manage accessibility preferences.",
+                        priority=SpeechPriority.HIGH,
+                        interrupt=True,
+                    )
+            elif show_landing:
+                self.coordinator.speak(
+                    self._welcome_user_speech(),
+                    priority=SpeechPriority.HIGH,
+                    interrupt=True,
+                )
+            elif self.coordinator.settings_mgr.settings.auto_speak_screen:
+                self.coordinator.speak(
+                    "Home dashboard. Choose a feature card or tap Speak Command at the bottom.",
+                    priority=SpeechPriority.HIGH,
+                    interrupt=True,
+                )
 
     def on_leave(self, *_args) -> None:
         self._stop_all_animations()
@@ -1144,6 +1550,7 @@ class HomeDashboardScreen(VisionMateBaseScreen):
 
     def _logout(self) -> None:
         self.coordinator.haptics.vibrate(HapticPattern.TAP)
+        self._show_landing_next = True
         self.coordinator.logout()
         self.app_ref.navigate_to("login")
 

@@ -148,22 +148,26 @@ class VisionMateApp(MDApp):
             self.coordinator.wake_word.resume()
 
     def _on_active_voice_command(self, text: str) -> None:
-        """Execute a spoken command inside Active Voice Mode (runs on WakeWord worker thread)."""
+        """Execute a spoken command inside Active Voice Mode off the WakeWord thread."""
         if not self._voice_session_active:
             return
-        self.coordinator.wake_word.pause(wait_release_s=0.6)
-        Clock.schedule_once(lambda _dt: self._notify_current_screen_status(f"Heard: {text}"))
-        parsed, reply = self.coordinator.handle_voice_command(text)
-        Clock.schedule_once(lambda _dt: self._notify_current_screen_status(reply))
-        if parsed.intent == VoiceIntent.STOP_VOICE:
-            self._voice_session_active = False
-            self.coordinator.wake_word.set_active_mode(False)
-            self._resume_wake_after_tts()
-        else:
-            self.coordinator.tts.wait_until_idle(timeout_s=8.0)
-            if self._voice_session_active and self.coordinator.wake_word.is_running:
-                self.coordinator.wake_word.set_active_mode(True)
-                self.coordinator.wake_word.resume()
+        self.coordinator.wake_word.pause()
+
+        def _run_cmd() -> None:
+            Clock.schedule_once(lambda _dt: self._notify_current_screen_status(f"Heard: {text}"))
+            parsed, reply = self.coordinator.handle_voice_command(text)
+            Clock.schedule_once(lambda _dt: self._notify_current_screen_status(reply))
+            if parsed.intent == VoiceIntent.STOP_VOICE:
+                self._voice_session_active = False
+                self.coordinator.wake_word.set_active_mode(False)
+                self._resume_wake_after_tts()
+            else:
+                self.coordinator.tts.wait_until_idle(timeout_s=8.0)
+                if self._voice_session_active and self.coordinator.wake_word.is_running:
+                    self.coordinator.wake_word.set_active_mode(True)
+                    self.coordinator.wake_word.resume()
+
+        threading.Thread(target=_run_cmd, daemon=True).start()
 
     def _on_wake_word_detected(self, trailing_command: str) -> None:
         """Triggered automatically without any tap when predefined wake word is spoken."""
@@ -214,6 +218,10 @@ class VisionMateApp(MDApp):
             return
         if self.sm.current != screen_name:
             self.sm.current = screen_name
+        elif screen_name == "home":
+            home_scr = self.sm.get_screen("home")
+            if getattr(home_scr, "_view_sm", None) is not None and home_scr._view_sm.current == "landing":
+                home_scr._show_dashboard()
 
     def _notify_current_screen_status(self, message: str) -> None:
         if self.sm is None:

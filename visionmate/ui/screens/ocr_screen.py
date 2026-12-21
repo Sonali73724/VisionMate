@@ -24,95 +24,98 @@ class OCRReadingScreen(VisionMateBaseScreen):
         self._cam_view: CameraFeedView | None = None
         self._text_lbl: MDLabel | None = None
         self._meta_lbl: MDLabel | None = None
+        self._text_scroll: ScrollView | None = None
         self._preview_clock = None
 
     def build_ui(self) -> None:
         root = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
         root.add_widget(self.build_header("Document & Label Reader", show_cam_switch=True))
 
-        self._cam_view = CameraFeedView(size_hint_y=0.34)
+        self._cam_view = CameraFeedView(size_hint_y=0.32)
         root.add_widget(self._cam_view)
 
-        root.add_widget(
-            make_button(
-                text="Scan & Read Text",
-                icon="camera-enhance",
-                on_release=lambda *_: self._capture_and_read(),
-                bg_color=theme.ACCENT_AMBER,
-                text_color=theme.TEXT_DARK,
-                height_dp=58,
-            )
+        scan_btn = make_button(
+            text="Scan & Read Text",
+            icon="camera-enhance",
+            on_release=lambda *_: self._capture_and_read(),
+            bg_color=theme.ACCENT_AMBER,
+            text_color=theme.TEXT_DARK,
+            height_dp=54,
         )
+        scan_btn.radius = [dp(16)]
+        root.add_widget(scan_btn)
 
         text_card = MDCard(
             style="filled",
             theme_bg_color="Custom",
             md_bg_color=theme.BG_SURFACE,
+            line_color=theme.BORDER_SUBTLE,
+            line_width=1.1,
             radius=theme.CARD_RADIUS,
-            padding=dp(14),
+            padding=dp(12),
+            spacing=dp(6),
             orientation="vertical",
-            size_hint_y=0.40,
+            size_hint_y=0.42,
         )
         self._meta_lbl = MDLabel(
             text="Ready to read printed or digital text.",
             theme_text_color="Custom",
             text_color=theme.ACCENT_CYAN,
-            size_hint_y=None,
-            height=dp(28),
+            bold=True,
+            font_style="Label",
+            role="large",
+            halign="left",
+            valign="top",
+            size_hint=(1, None),
+            height=dp(24),
+        )
+        self._meta_lbl.bind(
+            width=lambda inst, w: setattr(inst, "text_size", (max(dp(100), w), None)),
+            texture_size=lambda inst, val: setattr(inst, "height", max(dp(24), val[1] + dp(4))),
         )
         text_card.add_widget(self._meta_lbl)
 
-        scroll = ScrollView()
+        scroll = ScrollView(do_scroll_x=False, bar_width=dp(4))
+        self._text_scroll = scroll
         self._text_lbl = MDLabel(
             text="Scanned text will appear here in large accessible type.",
             theme_text_color="Custom",
             text_color=theme.TEXT_PRIMARY,
             font_style="Body",
             role="large",
-            size_hint_y=None,
+            halign="left",
+            valign="top",
+            size_hint=(1, None),
+            height=dp(80),
         )
-        self._text_lbl.bind(texture_size=lambda inst, val: setattr(inst, "height", max(dp(80), val[1])))
+        scroll.bind(
+            width=lambda _inst, w: setattr(self._text_lbl, "text_size", (max(dp(120), w - dp(8)), None))
+        )
+        self._text_lbl.bind(
+            texture_size=lambda inst, val: setattr(inst, "height", max(dp(80), val[1] + dp(14)))
+        )
         scroll.add_widget(self._text_lbl)
         text_card.add_widget(scroll)
         root.add_widget(text_card)
 
-        controls = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(52), spacing=dp(6))
-        controls.add_widget(
-            make_button(
-                text="Pause",
-                icon="pause",
-                on_release=lambda *_: self.coordinator.tts.pause(),
-                bg_color=theme.BG_SURFACE_ALT,
-                text_color=theme.TEXT_PRIMARY,
-                height_dp=48,
-                font_size_sp=12,
-                size_hint_x=0.33,
+        controls = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(50), spacing=dp(6))
+        for btn_txt, btn_ico, cb, bg, fg in (
+            ("Pause", "pause", lambda *_: self.coordinator.tts.pause(), theme.BG_SURFACE_ALT, theme.TEXT_PRIMARY),
+            ("Resume", "play", lambda *_: self.coordinator.tts.resume(), theme.ACCENT_CYAN, theme.TEXT_DARK),
+            ("Repeat", "replay", lambda *_: self.coordinator.tts.repeat_last(), theme.STATUS_SAFE, theme.TEXT_DARK),
+        ):
+            b = make_button(
+                text=btn_txt,
+                icon=btn_ico,
+                on_release=cb,
+                bg_color=bg,
+                text_color=fg,
+                height_dp=46,
+                font_size_sp=11,
+                size_hint_x=1.0 / 3.0,
             )
-        )
-        controls.add_widget(
-            make_button(
-                text="Resume",
-                icon="play",
-                on_release=lambda *_: self.coordinator.tts.resume(),
-                bg_color=theme.ACCENT_CYAN,
-                text_color=theme.TEXT_DARK,
-                height_dp=48,
-                font_size_sp=12,
-                size_hint_x=0.33,
-            )
-        )
-        controls.add_widget(
-            make_button(
-                text="Repeat",
-                icon="replay",
-                on_release=lambda *_: self.coordinator.tts.repeat_last(),
-                bg_color=theme.STATUS_SAFE,
-                text_color=theme.TEXT_DARK,
-                height_dp=48,
-                font_size_sp=12,
-                size_hint_x=0.34,
-            )
-        )
+            b.radius = [dp(14)]
+            controls.add_widget(b)
         root.add_widget(controls)
         self.add_widget(root)
 
@@ -130,7 +133,8 @@ class OCRReadingScreen(VisionMateBaseScreen):
         if self._preview_clock is not None:
             self._preview_clock.cancel()
             self._preview_clock = None
-        self.coordinator.camera.pause()
+        self.coordinator.cancel_active_operations(pause_camera=True)
+        super().on_leave(*_args)
 
     def _update_preview(self, _dt: float) -> None:
         frame, _ts = self.coordinator.camera.get_latest_frame()
@@ -157,3 +161,6 @@ class OCRReadingScreen(VisionMateBaseScreen):
                 self._text_lbl.text = "No text detected. " + " ".join(res.warnings)
             else:
                 self._text_lbl.text = "No clear text found. Hold steady and try again."
+            if self._text_scroll is not None:
+                self._text_lbl.text_size = (max(dp(120), self._text_scroll.width - dp(8)), None)
+                self._text_scroll.scroll_y = 1.0

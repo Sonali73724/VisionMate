@@ -26,6 +26,8 @@ def test_intent_parser_covers_core_commands() -> None:
 
     assert parser.parse("What note is this currency?").intent == VoiceIntent.RECOGNIZE_CURRENCY
     assert parser.parse("How many people are around?").intent == VoiceIntent.FACE_AWARENESS
+    assert parser.parse("Scan people").intent == VoiceIntent.FACE_AWARENESS
+    assert parser.parse("Scan people and faces").intent == VoiceIntent.FACE_AWARENESS
     assert parser.parse("Emergency SOS").intent == VoiceIntent.EMERGENCY_SOS
     assert parser.parse("Confirm SOS").intent == VoiceIntent.CONFIRM_SOS
 
@@ -328,5 +330,21 @@ def test_voice_first_bottle_search_guest_and_camera_orientation(tmp_path, sample
             assert p_mod.intent == VoiceIntent.NAVIGATE_SCREEN
             assert p_mod.target_screen == expected_scr
             assert expected_scr in routed
+
+        # Google hi-IN Devanagari transliterations of spoken English commands
+        routed.clear()
+        p_pf, _ = coord.handle_voice_command("पीपल एंड फेस")
+        assert p_pf.target_screen == "people"
+        assert "people" in routed
+
+        routed.clear()
+        p_front, _ = coord.handle_voice_command("व्हाट इस इन फ्रंट ऑफ़ में")
+        assert p_front.intent == VoiceIntent.DESCRIBE_SCENE
+        assert "live_detection" in routed
+
+        routed.clear()
+        p_sp, _ = coord.handle_voice_command("कैन पीपल")
+        assert p_sp.intent == VoiceIntent.FACE_AWARENESS
+        assert "people" in routed
     finally:
         coord.shutdown()

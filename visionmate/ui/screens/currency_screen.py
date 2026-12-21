@@ -113,7 +113,8 @@ class CurrencyScanScreen(VisionMateBaseScreen):
         if self._preview_clock is not None:
             self._preview_clock.cancel()
             self._preview_clock = None
-        self.coordinator.camera.pause()
+        self.coordinator.cancel_active_operations(pause_camera=True)
+        super().on_leave(*_args)
 
     def set_status_message(self, message: str) -> None:
         if self._result_lbl:

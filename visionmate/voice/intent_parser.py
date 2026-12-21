@@ -43,6 +43,106 @@ class ParsedIntent:
     entities: dict[str, str] = field(default_factory=dict)
 
 
+_DEVA_CONSONANTS: dict[str, str] = {
+    "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "n",
+    "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "n",
+    "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
+    "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n",
+    "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m",
+    "य": "y", "र": "r", "ल": "l", "व": "v", "श": "sh",
+    "ष": "sh", "स": "s", "ह": "h",
+    "क़": "q", "ख़": "kh", "ग़": "gh", "ज़": "z", "ड़": "r", "ढ़": "rh", "फ़": "f",
+}
+
+_DEVA_VOWELS: dict[str, str] = {
+    "अ": "a", "आ": "a", "इ": "i", "ई": "i", "उ": "u", "ऊ": "u",
+    "ऋ": "ri", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au", "ऑ": "o", "ऍ": "e",
+}
+
+_DEVA_MATRAS: dict[str, str] = {
+    "ा": "a", "ि": "i", "ी": "i", "ु": "u", "ू": "u", "ृ": "ri",
+    "े": "e", "ै": "ai", "ो": "o", "ौ": "au", "ॉ": "o", "ॅ": "e",
+    "ं": "n", "ँ": "n", "ः": "h", "्": "", "़": "",
+}
+
+_PHONETIC_WORD_MAP: dict[str, str] = {
+    "pipal": "people", "pepal": "people", "peopl": "people",
+    "phes": "face", "fes": "face", "pheses": "faces", "feses": "faces", "fase": "face",
+    "kain": "scan", "skain": "scan", "sken": "scan", "skan": "scan",
+    "vhat": "what", "vat": "what", "wat": "what", "vhaat": "what",
+    "ij": "is", "iz": "is", "in": "in",
+    "phrant": "front", "frant": "front", "phrnt": "front", "frnt": "front",
+    "oph": "of", "af": "of", "of": "of",
+    "mi": "me", "men": "me", "mai": "my",
+    "imarjensi": "emergency", "imarajensi": "emergency", "emarjensi": "emergency", "emarajensi": "emergency",
+    "esoes": "sos", "so": "sos", "es": "sos",
+    "nevigeshan": "navigation", "neviget": "navigate", "navigeshan": "navigation",
+    "rid": "read", "dis": "this", "tekst": "text", "dokyument": "document",
+    "karensi": "currency", "karansi": "currency",
+    "obajekt": "object", "objekt": "object", "phaindar": "finder", "faindar": "finder",
+    "phaind": "find", "faind": "find",
+    "obstekal": "obstacle", "obstekals": "obstacles", "ditekt": "detect",
+    "diskraib": "describe", "saraunding": "surroundings", "saraundings": "surroundings",
+    "laiv": "live", "vijan": "vision", "ditection": "detection", "ditekshan": "detection",
+    "vois": "voice", "voyas": "voice", "asistent": "assistant",
+    "seting": "settings", "setings": "settings", "siting": "settings",
+    "hom": "home", "baik": "back", "bek": "back",
+    "end": "and", "aind": "and", "tu": "to", "opan": "open",
+    "spik": "speak", "istop": "stop", "stap": "stop",
+    "cheyar": "chair", "botal": "bottle", "vatar": "water", "kempra": "camera", "kaimra": "camera",
+    "phrant": "front", "frant": "front",
+}
+
+
+def devanagari_to_phonetic(text: str) -> str:
+    """Convert Devanagari-transliterated English phrases (from Google hi-IN STT) to normalized ASCII."""
+    if not text or not any("\u0900" <= ch <= "\u097f" for ch in text):
+        return text.lower()
+    out: list[str] = []
+    n = len(text)
+    i = 0
+    while i < n:
+        ch = text[i]
+        # Handle nukta two-char sequences (e.g. फ़, ज़)
+        if i + 1 < n and text[i + 1] == "़" and (ch + "़") in _DEVA_CONSONANTS:
+            cons = _DEVA_CONSONANTS[ch + "़"]
+            i += 2
+            nxt = text[i] if i < n else ""
+            if nxt in _DEVA_MATRAS:
+                out.append(cons + _DEVA_MATRAS[nxt])
+                i += 1
+            else:
+                out.append(cons + ("a" if i < n and "\u0900" <= nxt <= "\u097f" else ""))
+            continue
+        if ch in _DEVA_CONSONANTS:
+            cons = _DEVA_CONSONANTS[ch]
+            i += 1
+            nxt = text[i] if i < n else ""
+            if nxt in _DEVA_MATRAS:
+                out.append(cons + _DEVA_MATRAS[nxt])
+                i += 1
+            else:
+                out.append(cons + ("a" if i < n and "\u0900" <= nxt <= "\u097f" else ""))
+            continue
+        if ch in _DEVA_VOWELS:
+            out.append(_DEVA_VOWELS[ch])
+            i += 1
+            if i < n and text[i] in _DEVA_MATRAS:
+                out.append(_DEVA_MATRAS[text[i]])
+                i += 1
+            continue
+        if ch in _DEVA_MATRAS:
+            out.append(_DEVA_MATRAS[ch])
+            i += 1
+            continue
+        out.append(ch.lower())
+        i += 1
+
+    raw_ascii = re.sub(r"\s+", " ", "".join(out)).strip()
+    mapped = [_PHONETIC_WORD_MAP.get(tok, tok) for tok in raw_ascii.split(" ") if tok]
+    return " ".join(mapped)
+
+
 class IntentParser:
     """Rule-based + pattern NLP parser supporting commands & direct module-name opening."""
 
@@ -115,10 +215,17 @@ class IntentParser:
         ("face awareness", "people"),
         ("people", "people"),
         ("faces", "people"),
+        ("face", "people"),
+        ("पीपल एंड फेसेस", "people"),
+        ("पीपल एंड फेस", "people"),
         ("पीपल", "people"),
+        ("फेसेस", "people"),
+        ("फेस", "people"),
         ("चेहरा", "people"),
         ("लोग", "people"),
         ("home dashboard", "home"),
+        ("tap to continue", "home"),
+        ("continue to dashboard", "home"),
         ("dashboard", "home"),
         ("main menu", "home"),
         ("back home", "home"),
@@ -164,6 +271,22 @@ class IntentParser:
         if not low:
             return ParsedIntent(VoiceIntent.UNKNOWN, cleaned, confidence=0.0)
 
+        parsed = self._parse_normalized(low, cleaned)
+        if parsed.intent != VoiceIntent.UNKNOWN:
+            return parsed
+
+        # If Hindi STT returned Devanagari transliteration of an English command
+        # (e.g. "पीपल एंड फेस", "व्हाट इस इन फ्रंट ऑफ़ में", "इमरजेंसी सो"), parse phonetically
+        if any("\u0900" <= ch <= "\u097f" for ch in low):
+            phonetic = devanagari_to_phonetic(low)
+            if phonetic and phonetic != low:
+                alt = self._parse_normalized(phonetic, cleaned)
+                if alt.intent != VoiceIntent.UNKNOWN:
+                    return alt
+
+        return parsed
+
+    def _parse_normalized(self, low: str, cleaned: str) -> ParsedIntent:
         # Strip optional leading "speak " / "स्पीक " if spoken inline
         for lead in ("speak ", "स्पीक ", "बोलो "):
             if low.startswith(lead) and len(low) > len(lead):
@@ -280,6 +403,21 @@ class IntentParser:
         if any(
             p in low
             for p in (
+                "scan people",
+                "scan person",
+                "scan faces",
+                "scan face",
+                "recognize people",
+                "recognize faces",
+                "check people",
+                "tell name",
+                "say name",
+                "who is this",
+                "naam bolo",
+                "naam batao",
+                "नाम बोलो",
+                "नाम बताओ",
+                "इसका नाम क्या है",
                 "who is",
                 "who's there",
                 "anybody",
@@ -290,6 +428,8 @@ class IntentParser:
                 "face awareness",
                 "detect face",
                 "how many people",
+                "लोगों को स्कैन",
+                "चेहरा स्कैन",
                 "कौन है",
                 "कितने लोग",
                 "चेहरा",
@@ -331,6 +471,8 @@ class IntentParser:
                 "what do you see",
                 "scan surroundings",
                 "around me",
+                "व्हाट इस इन फ्रंट ऑफ़ में",
+                "व्हाट इज इन फ्रंट ऑफ मी",
                 "मेरे सामने क्या है",
                 "सामने क्या है",
                 "आगे क्या है",

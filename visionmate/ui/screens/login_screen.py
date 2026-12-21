@@ -666,7 +666,12 @@ class LoginScreen(VisionMateBaseScreen):
         if self._status_lbl:
             self._status_lbl.text = res.message
             self._status_lbl.text_color = theme.STATUS_SAFE if res.success else theme.STATUS_DANGER
-        self.coordinator.speak(res.message, priority=SpeechPriority.HIGH, interrupt=True)
         if res.success:
             self.coordinator.settings_mgr.update(active_user=res.username)
+            if self.app_ref and self.app_ref.sm and self.app_ref.sm.has_screen("home"):
+                home_scr = self.app_ref.sm.get_screen("home")
+                if hasattr(home_scr, "request_landing"):
+                    home_scr.request_landing()
             self.go_to("home")
+        else:
+            self.coordinator.speak(res.message, priority=SpeechPriority.HIGH, interrupt=True)

@@ -79,7 +79,7 @@ def make_button(
 
 
 class AccessibleCard(MDCard):
-    """Large high-contrast tappable card with icon, title, subtitle, and haptic feedback."""
+    """Large high-contrast tappable violet-glass card with glowing icon badge and haptic feedback."""
 
     def __init__(
         self,
@@ -87,7 +87,7 @@ class AccessibleCard(MDCard):
         subtitle: str,
         icon: str,
         accent_color: tuple = theme.ACCENT_CYAN,
-        bg_color: tuple = theme.BG_SURFACE,
+        bg_color: tuple = (0.085, 0.065, 0.20, 0.93),
         on_activate: Optional[Callable[[], None]] = None,
         **kwargs,
     ) -> None:
@@ -96,31 +96,44 @@ class AccessibleCard(MDCard):
             theme_bg_color="Custom",
             md_bg_color=bg_color,
             radius=theme.CARD_RADIUS,
-            padding=dp(14),
-            spacing=dp(10),
+            padding=dp(12),
+            spacing=dp(8),
             orientation="vertical",
             ripple_behavior=False,
             size_hint_y=None,
-            height=dp(122),
+            height=dp(124),
             **kwargs,
         )
         self._on_activate = on_activate
         with self.canvas.after:
-            Color(*accent_color[:3], 0.55)
-            self._border = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(18)), width=1.2)
+            Color(*accent_color[:3], 0.45)
+            self._border = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(18)), width=1.15)
         self.bind(pos=self._update_border, size=self._update_border)
 
-        top_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(36), spacing=dp(10))
-        top_row.add_widget(
+        top_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(42), spacing=dp(10))
+        icon_badge = MDCard(
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=(accent_color[0], accent_color[1], accent_color[2], 0.16),
+            line_color=(accent_color[0], accent_color[1], accent_color[2], 0.55),
+            line_width=1.0,
+            radius=[dp(12)],
+            size_hint=(None, None),
+            size=(dp(40), dp(40)),
+            pos_hint={"center_y": 0.5},
+        )
+        badge_wrap = FloatLayout(size_hint=(1, 1))
+        badge_wrap.add_widget(
             MDIcon(
                 icon=icon,
                 theme_icon_color="Custom",
                 icon_color=accent_color,
-                font_size=dp(28),
-                size_hint=(None, None),
-                size=(dp(34), dp(34)),
+                font_size=dp(24),
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
             )
         )
+        icon_badge.add_widget(badge_wrap)
+        top_row.add_widget(icon_badge)
         top_row.add_widget(
             MDLabel(
                 text=title,
@@ -130,6 +143,7 @@ class AccessibleCard(MDCard):
                 font_style="Title",
                 role="medium",
                 shorten=True,
+                pos_hint={"center_y": 0.5},
             )
         )
         self.add_widget(top_row)
@@ -139,7 +153,7 @@ class AccessibleCard(MDCard):
                 theme_text_color="Custom",
                 text_color=theme.TEXT_SECONDARY,
                 font_style="Body",
-                role="medium",
+                role="small",
             )
         )
 
@@ -420,12 +434,18 @@ class CircularAvatar(Widget):
     def __init__(self, image_path: str = "", size_dp: float = 68, **kwargs) -> None:
         super().__init__(size_hint=(None, None), size=(dp(size_dp), dp(size_dp)), **kwargs)
         self._texture = None
+        self.set_image(image_path, redraw=False)
+        self.bind(pos=self._redraw, size=self._redraw)
+
+    def set_image(self, image_path: str, redraw: bool = True) -> None:
+        self._texture = None
         if image_path:
             try:
-                self._texture = CoreImage(image_path).texture
+                self._texture = CoreImage(image_path, nocache=True).texture
             except Exception:
                 self._texture = None
-        self.bind(pos=self._redraw, size=self._redraw)
+        if redraw:
+            self._redraw()
 
     def _redraw(self, *_args) -> None:
         self.canvas.clear()
@@ -477,7 +497,7 @@ class VisionMateBaseScreen(MDScreen):
         if self.coordinator.consume_suppress_screen_intro():
             return
         if self.spoken_intro and self.coordinator.settings_mgr.settings.auto_speak_screen:
-            self.coordinator.speak(self.spoken_intro, priority=SpeechPriority.NORMAL)
+            self.coordinator.speak(self.spoken_intro, priority=SpeechPriority.NORMAL, interrupt=True)
 
     def on_leave(self, *_args) -> None:
         if self._backdrop is not None:
@@ -570,11 +590,13 @@ class VisionMateBaseScreen(MDScreen):
         bar = MDCard(
             style="filled",
             theme_bg_color="Custom",
-            md_bg_color=theme.BG_SURFACE_ALT,
-            radius=[dp(16)],
+            md_bg_color=(0.08, 0.06, 0.19, 0.96),
+            line_color=(0.36, 0.24, 0.66, 0.85),
+            line_width=1.0,
+            radius=[dp(18)],
             size_hint_y=None,
-            height=dp(62),
-            padding=(dp(10), dp(6)),
+            height=dp(58),
+            padding=(dp(8), dp(6)),
             spacing=dp(8),
             orientation="horizontal",
         )
@@ -584,18 +606,22 @@ class VisionMateBaseScreen(MDScreen):
             on_release=lambda *_: self.trigger_quick_voice(),
             bg_color=theme.ACCENT_AMBER,
             text_color=theme.TEXT_DARK,
-            height_dp=48,
+            height_dp=44,
             size_hint_x=0.62,
         )
+        speak_btn.radius = [dp(14)]
         repeat_btn = make_button(
             text="Repeat",
             icon="replay",
             on_release=lambda *_: self.coordinator.tts.repeat_last(),
-            bg_color=theme.BG_SURFACE,
+            bg_color=(0.14, 0.10, 0.30, 1.0),
             text_color=theme.TEXT_PRIMARY,
-            height_dp=48,
+            height_dp=44,
             size_hint_x=0.38,
         )
+        repeat_btn.radius = [dp(14)]
+        repeat_btn.line_color = (0.44, 0.28, 0.82, 0.85)
+        repeat_btn.line_width = 1.0
         bar.add_widget(speak_btn)
         bar.add_widget(repeat_btn)
         return bar
@@ -606,4 +632,6 @@ class VisionMateBaseScreen(MDScreen):
 
     def go_to(self, screen_name: str) -> None:
         self.coordinator.haptics.vibrate(HapticPattern.TAP)
+        pause_cam = screen_name in ("home", "login", "settings", "emergency", "voice_assistant", "onboarding")
+        self.coordinator.cancel_active_operations(pause_camera=pause_cam)
         self.app_ref.navigate_to(screen_name)

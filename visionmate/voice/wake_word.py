@@ -40,6 +40,14 @@ def extract_wake_command(
                         trailing = extra_pat.sub("", trailing, count=1).strip(" ,.!?।")
                         changed = True
             return True, trailing
+
+    # Fallback: Devanagari-transliterated wake words (e.g. "हे विजन", "स्पीक", "विजन मेट")
+    if any("\u0900" <= ch <= "\u097f" for ch in cleaned):
+        from visionmate.voice.intent_parser import devanagari_to_phonetic
+
+        phonetic = devanagari_to_phonetic(cleaned)
+        if phonetic and phonetic != cleaned.lower():
+            return extract_wake_command(phonetic, wake_word)
     return False, ""
 
 
@@ -48,6 +56,12 @@ def extract_stop_command(transcript: str) -> bool:
     low = re.sub(r"\s+", " ", (transcript or "").strip().lower()).strip(" ,.!?।")
     if not low or low in ("stop reading", "stop sos"):
         return False
+    if any("\u0900" <= ch <= "\u097f" for ch in low):
+        from visionmate.voice.intent_parser import devanagari_to_phonetic
+
+        phonetic = devanagari_to_phonetic(low)
+        if re.search(r"\b(stop|disable)\b", phonetic):
+            return True
     return bool(
         re.search(r"\b(stop|disable)\b", low)
         or any(h in low for h in ("band karo", "स्टॉप", "रोको", "रुको", "बंद करो", "रुक जाओ"))
@@ -322,11 +336,37 @@ class WakeWordListener:
             except Exception:
                 return ""
         try:
-            return recognizer.recognize_google(audio, language=self.language)
+            txt = recognizer.recognize_google(audio, language=self.language)
+            if txt and self.language.lower().startswith("hi"):
+                # In Hindi mode, if user spoke English that Google hi-IN garbled into an unknown
+                # phrase (not a wake/stop word or known command), retry same audio as en-IN.
+                from visionmate.voice.intent_parser import IntentParser, VoiceIntent
+
+                if (
+                    not extract_stop_command(txt)
+                    and not extract_wake_command(txt, self.wake_words)[0]
+                    and IntentParser().parse(txt).intent == VoiceIntent.UNKNOWN
+                ):
+                    try:
+                        en_txt = recognizer.recognize_google(audio, language="en-IN")
+                        if en_txt and (
+                            extract_stop_command(en_txt)
+                            or extract_wake_command(en_txt, self.wake_words)[0]
+                            or IntentParser().parse(en_txt).intent != VoiceIntent.UNKNOWN
+                        ):
+                            return en_txt
+                    except Exception:
+                        pass
+            return txt
         except sr.RequestError:
             try:
                 return recognizer.recognize_sphinx(audio)
             except Exception:
                 return ""
         except Exception:
+            if self.language.lower().startswith("hi"):
+                try:
+                    return recognizer.recognize_google(audio, language="en-IN")
+                except Exception:
+                    return ""
             return ""

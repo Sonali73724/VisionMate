@@ -55,6 +55,20 @@ def test_all_eleven_screens_build_without_error(tmp_path) -> None:
 
         coord.settings_mgr.update(active_user="HomeUser")
         home_scr = sm.get_screen("home")
+        home_scr._show_profile()
+        assert home_scr._profile_avatar is not None
+        # Verify profile photo square crop & settings persistence
+        from PIL import Image as PILImage
+        from visionmate.core.platform_utils import _save_square_profile_photo
+
+        raw_img = tmp_path / "raw_avatar.png"
+        PILImage.new("RGB", (120, 80), color=(90, 40, 180)).save(raw_img)
+        cropped = _save_square_profile_photo(raw_img, tmp_path / "saved_avatar.jpg", size=128)
+        assert cropped.exists()
+        coord.settings_mgr.update(profile_photo_path=str(cropped))
+        home_scr._sync_profile_fields()
+        assert home_scr._resolve_profile_avatar_path() == str(cropped)
+
         home_scr._logout()
         assert coord.settings_mgr.settings.active_user == ""
         assert sm.current == "login"
